@@ -1,0 +1,162 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #f1f5f9;
+
+  --accent-primary: #2563eb;
+  --accent-hover: #3b82f6;
+  --accent-tint: rgba(37, 99, 235, 0.09);
+  --accent-border: rgba(37, 99, 235, 0.25);
+
+  --text-primary: #1e293b;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
+  --text-on-accent: #ffffff;
+
+  --border-default: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --status-success-base: #22c55e;
+  --status-success-text: #15803d;
+  --status-success-bg: rgba(34, 197, 94, 0.1);
+  --status-success-border: rgba(34, 197, 94, 0.25);
+
+  --status-warning-base: #f59e0b;
+  --status-warning-text: #b45309;
+  --status-warning-bg: rgba(245, 158, 11, 0.11);
+  --status-warning-border: rgba(245, 158, 11, 0.28);
+
+  --status-danger-base: #ef4444;
+  --status-danger-text: #dc2626;
+  --status-danger-bg: rgba(239, 68, 68, 0.1);
+  --status-danger-border: rgba(239, 68, 68, 0.25);
+
+  --status-info-base: #3b82f6;
+  --status-info-text: #2563eb;
+  --status-info-bg: rgba(59, 130, 246, 0.1);
+  --status-info-border: rgba(59, 130, 246, 0.25);
+
+  --btn-primary-bg: #2563eb;
+  --btn-primary-hover: #1d4ed8;
+  --btn-primary-text: #ffffff;
+  --btn-secondary-bg: #ffffff;
+
+  --chart-series-1: #2563eb;
+  --chart-series-2: #0284c7;
+  --chart-grid: #e2e8f0;
+  --chart-tick: #64748b;
+  --chart-tooltip-bg: #ffffff;
+
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 10px -2px rgba(15, 23, 42, 0.04);
+  --shadow-elevated: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 8px -2px rgba(15, 23, 42, 0.05);
+}
+
+.dark {
+  --bg-canvas: #121212;
+  --bg-card: #1c1c1c;
+  --bg-subtle: #252525;
+  --bg-hover: #292929;
+
+  --accent-primary: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-tint: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(59, 130, 246, 0.35);
+
+  --text-primary: #e0e0e0;
+  --text-secondary: #b0b0b0;
+  --text-muted: #888888;
+  --text-on-accent: #121212;
+
+  --border-default: #444444;
+  --border-strong: #5a5a5a;
+
+  --status-success-base: #81c784;
+  --status-success-text: #81c784;
+  --status-success-bg: rgba(129, 199, 132, 0.14);
+  --status-success-border: rgba(129, 199, 132, 0.32);
+
+  --status-warning-base: #ffb74d;
+  --status-warning-text: #ffb74d;
+  --status-warning-bg: rgba(255, 183, 77, 0.14);
+  --status-warning-border: rgba(255, 183, 77, 0.32);
+
+  --status-danger-base: #e57373;
+  --status-danger-text: #e57373;
+  --status-danger-bg: rgba(229, 115, 115, 0.14);
+  --status-danger-border: rgba(229, 115, 115, 0.32);
+
+  --status-info-base: #90caf9;
+  --status-info-text: #90caf9;
+  --status-info-bg: rgba(144, 202, 249, 0.14);
+  --status-info-border: rgba(144, 202, 249, 0.32);
+
+  --btn-primary-bg: #e0e0e0;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-text: #121212;
+  --btn-secondary-bg: #252525;
+
+  --chart-series-1: #60a5fa;
+  --chart-series-2: #38bdf8;
+  --chart-grid: #333333;
+  --chart-tick: #a0a0a0;
+  --chart-tooltip-bg: #1c1c1c;
+
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.4);
+  --shadow-elevated: 0 12px 28px rgba(0, 0, 0, 0.6);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+}
+
+.u-navfab {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif;
+  letter-spacing: -0.011em;
+}
+
+.field-control {
+  @apply rounded-lg border border-edge bg-card text-xs leading-normal text-ink-primary placeholder:text-ink-muted transition-colors focus:border-accent-primary focus:outline-none focus:ring-2 focus:ring-accent-tint;
+}
+
+select.field-control {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 2.25rem;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-erp-primary {
+  background-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:opacity-90 active:scale-[0.99] disabled:opacity-50;
+}
+
+.btn-erp-secondary {
+  background-color: var(--btn-secondary-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:bg-hover active:scale-[0.99] disabled:opacity-50;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

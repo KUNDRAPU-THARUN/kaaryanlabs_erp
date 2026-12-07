@@ -26,6 +26,8 @@ import {
   StatusBadge,
 } from '@/components/erp/UIComponents';
 import { MessFeedbackItem } from '@/types/erp';
+import { downloadBlobFile, toCsvString } from '@/utils/exportUtils';
+import { QrScanSimulatorModal } from '@/components/erp/QrScanSimulatorModal';
 
 const TOTAL_RESIDENTS = 840;
 
@@ -41,6 +43,7 @@ export function MessWorkspace() {
     messStaff,
     mealOptOuts,
     dayScholarBookings,
+    mealsServedToday,
     students,
     feeLedger,
     maskValue,
@@ -74,6 +77,7 @@ export function MessWorkspace() {
   const [wstPrep, setWstPrep] = useState(5.2);
   const [wstPlate, setWstPlate] = useState(9.8);
   const [wstDonated, setWstDonated] = useState(4.0);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
 
   const lowStockItems = useMemo(
     () => messInventory.filter((i) => i.stockQty <= i.reorderLevel || i.daysToExpiry <= 3),
@@ -111,7 +115,7 @@ export function MessWorkspace() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="Meals Served Today & Attendance"
-              value={`${(1482 + dayScholarBookings.lunch).toLocaleString()}`}
+              value={`${(mealsServedToday + dayScholarBookings.lunch).toLocaleString()}`}
               subtitle={`Hostellers: ${expectedHostellerLunch} · Day Scholars: ${dayScholarBookings.lunch} · Opt-outs: ${mealOptOuts.lunch}`}
               icon={UtensilsCrossed}
               tone="info"
@@ -374,7 +378,14 @@ export function MessWorkspace() {
             title="Diners by Residence Type — Hostellers vs. Day Scholars"
             subtitle="Separate billing models, dining lanes & pre-booking rules for residents and commuters"
             rightSlot={
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setScanModalOpen(true)}
+                  className="btn-erp-primary px-2.5 py-1 text-[11px]"
+                >
+                  <QrCode className="h-3.5 w-3.5" /> Scan QR / RFID
+                </button>
                 {(['All', 'Hosteller', 'Day Scholar'] as const).map((t) => (
                   <button
                     key={t}
@@ -729,13 +740,34 @@ export function MessWorkspace() {
             rightSlot={
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const rows: (string | number)[][] = [
+                    ...messStaff.map((st) => [
+                      'Staff Roster',
+                      st.id,
+                      st.name,
+                      st.role,
+                      st.shift,
+                      st.presentToday ? 'On Shift' : 'Absent',
+                      st.healthCardExpiry,
+                    ]),
+                    ['Settlement Summary', 'MTD_MEALS', 'Total Verified Meals Served (MTD)', '42810 plates', '-', '-', '-'],
+                    ['Settlement Summary', 'GROSS_SPEND', 'Gross Grocery & Dairy Spend', 'INR 16,84,200', '-', '-', '-'],
+                    ['Settlement Summary', 'AUTO_REBATES', 'Hostel-Leave Auto Rebates Deducted', 'INR 1,14,800', '-', '-', '-'],
+                    ['Settlement Summary', 'COST_PER_PLATE', 'Average Actual Cost Per Plate', 'INR 54.20', '-', '-', '-'],
+                  ];
+                  const csv = toCsvString(
+                    ['Section', 'Record ID', 'Name / Metric', 'Role / Value', 'Shift', 'Attendance', 'Health Card Expiry'],
+                    rows
+                  );
+                  const stamp = new Date().toISOString().slice(0, 10);
+                  downloadBlobFile(`Kaaryan_Mess_Payroll_${stamp}.csv`, csv, 'text/csv;charset=utf-8;');
                   pushToast({
-                    title: 'Payroll Attendance Exported',
-                    description: 'December biometric shift log synced to University HR Payroll.',
+                    title: 'Payroll CSV Downloaded',
+                    description: `Downloaded Kaaryan_Mess_Payroll_${stamp}.csv (${messStaff.length} staff + settlement totals).`,
                     tone: 'success',
-                  })
-                }
+                  });
+                }}
                 className="btn-erp-primary text-[11px]"
               >
                 Export Payroll CSV
@@ -770,6 +802,7 @@ export function MessWorkspace() {
           </SectionCard>
         </div>
       )}
+      <QrScanSimulatorModal open={scanModalOpen} onClose={() => setScanModalOpen(false)} desk="mess" />
     </div>
   );
 }

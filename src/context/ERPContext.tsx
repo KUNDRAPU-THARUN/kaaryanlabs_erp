@@ -1,7 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  isIssuableEquipment,
+  PrivacyFieldKind,
+  redactSensitiveValue,
+} from '@/utils/erpHelpers';
+import {
   AcquisitionRequest,
   AuditLogEntry,
+  AutomationRule,
   BookReservation,
   BookTitle,
   CirculationLoan,
@@ -21,6 +27,7 @@ import {
   MessStaffShift,
   NotificationItem,
   ParcelItem,
+  PaymentReceipt,
   PickupMatch,
   SportEquipment,
   SportFacility,
@@ -67,6 +74,102 @@ import {
   SEED_WASTAGE,
 } from '@/data/seedData';
 
+export type MealSlot = 'breakfast' | 'lunch' | 'snacks' | 'dinner';
+export type DemoScenarioId = 'default' | 'graduation' | 'exam';
+export type EcoPerkType = 'guest_meal' | 'fine_waiver' | 'sports_pass' | 'custom';
+
+const ERP_STORAGE_KEY = 'kaaryanlabs_erp_state_v1';
+
+const SEED_AUTOMATION_RULES: AutomationRule[] = [
+  {
+    id: 'RULE-1',
+    key: 'leave_rebate',
+    title: 'Hostel Leave → Mess Auto-Rebate',
+    description: 'Automatically credits Mess Fee Rebates & reduces kitchen forecast when Hostel leave meets minimum days.',
+    enabled: true,
+    thresholdLabel: 'Min Leave (days)',
+    thresholdValue: 3,
+    secondaryLabel: 'Rebate (₹/day)',
+    secondaryValue: 140,
+  },
+  {
+    id: 'RULE-2',
+    key: 'injury_welfare',
+    title: 'Sports Injury → Hostel Room & Mess Diet',
+    description: 'Syncs Sports injury / ACWR overload alerts to Hostel Accessible Room & Mess High-Protein Recovery Diet.',
+    enabled: true,
+    thresholdLabel: 'ACWR Overload',
+    thresholdValue: 1.4,
+  },
+  {
+    id: 'RULE-3',
+    key: 'library_rollcall',
+    title: 'Library 24×7 Turnstile → Night Roll-Call Sync',
+    description: 'Flags residents scanned inside the Library Reading Hall after curfew as "In Library" instead of "Missing".',
+    enabled: true,
+  },
+  {
+    id: 'RULE-4',
+    key: 'overdue_gate',
+    title: 'Overdue Hold → Outpass & No-Dues Gate',
+    description: 'Blocks Graduation No-Dues clearance when overdue books or unreturned sports gear exceed grace period.',
+    enabled: true,
+    thresholdLabel: 'Grace (days)',
+    thresholdValue: 15,
+  },
+];
+
+interface PersistedERPState {
+  isLoggedIn?: boolean;
+  currentRole?: UserRole;
+  viewMode?: ViewMode;
+  activeStudentId?: string;
+  activeWorkspace?: WorkspaceId;
+  activeTab?: string;
+  activeScenario?: DemoScenarioId;
+  students?: StudentRecord[];
+  feeLedger?: FeeLedgerItem[];
+  notifications?: NotificationItem[];
+  auditLogs?: AuditLogEntry[];
+  books?: BookTitle[];
+  loans?: CirculationLoan[];
+  reservations?: BookReservation[];
+  acquisitions?: AcquisitionRequest[];
+  studySeats?: StudySeat[];
+  bookings?: FacilityBooking[];
+  equipment?: SportEquipment[];
+  equipmentLoans?: EquipmentLoan[];
+  tournaments?: TournamentEvent[];
+  injuries?: InjuryRecord[];
+  pickupMatches?: PickupMatch[];
+  hostelRooms?: HostelRoom[];
+  gatePasses?: GatePassRequest[];
+  tickets?: MaintenanceTicket[];
+  visitors?: VisitorEntry[];
+  parcels?: ParcelItem[];
+  disciplineCases?: DisciplineCase[];
+  messInventory?: MessInventoryItem[];
+  hygieneChecklist?: HygieneChecklistItem[];
+  messFeedback?: MessFeedbackItem[];
+  wastageLogs?: WastageEntry[];
+  mealOptOuts?: Record<MealSlot, number>;
+  dayScholarBookings?: Record<MealSlot, number>;
+  studentMealOptOuts?: Record<string, Record<MealSlot, boolean>>;
+  automationRules?: AutomationRule[];
+  mealsServedToday?: number;
+}
+
+function loadPersistedERPState(): PersistedERPState | null {
+  try {
+    const raw = localStorage.getItem(ERP_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as PersistedERPState) : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ToastMessage {
   id: string;
   title: string;
@@ -95,6 +198,7 @@ interface ERPContextValue {
   privacyMode: boolean;
   togglePrivacyMode: () => void;
   maskValue: (val: string) => string;
+  maskPII: (val: string, kind?: PrivacyFieldKind) => string;
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
   lastSyncedAt: string;
@@ -103,6 +207,8 @@ interface ERPContextValue {
   pushToast: (t: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
   resetDemoData: () => void;
+  activeScenario: DemoScenarioId;
+  applyDemoScenario: (scenario: DemoScenarioId) => void;
 
   // Shared records
   students: StudentRecord[];
@@ -112,6 +218,19 @@ interface ERPContextValue {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   payFeeItem: (feeId: string) => void;
+  settleStudentFees: (
+    studentId: string,
+    feeIds: string[],
+    method: 'UPI' | 'Mess Wallet'
+  ) => PaymentReceipt | null;
+  automationRules: AutomationRule[];
+  toggleAutomationRule: (ruleId: string) => void;
+  updateAutomationRuleThreshold: (
+    ruleId: string,
+    field: 'thresholdValue' | 'secondaryValue',
+    value: number
+  ) => void;
+  simulateAutomationRule: (ruleId: string) => void;
 
   // Library state & actions
   books: BookTitle[];
@@ -150,6 +269,7 @@ interface ERPContextValue {
   logInjury: (inj: Omit<InjuryRecord, 'id' | 'loggedDate'>) => void;
   updateInjuryStatus: (injId: string, status: InjuryRecord['clearanceStatus']) => void;
   updateLiveScore: (tournamentId: string, score: string) => void;
+  scanSportsTurnstile: (studentId: string) => { allowed: boolean; message: string };
 
   // Hostel state & actions
   hostelRooms: HostelRoom[];
@@ -159,6 +279,8 @@ interface ERPContextValue {
   parcels: ParcelItem[];
   disciplineCases: DisciplineCase[];
   approveGatePass: (passId: string, approve: boolean) => void;
+  verifyGatePassOtp: (passId: string, otpInput: string) => boolean;
+  scanHostelGateQr: (codeOrPassId: string) => boolean;
   updateGatePassStatus: (passId: string, status: GatePassRequest['status']) => void;
   allocateAccessibleRoom: (studentId: string, targetRoomId: string) => void;
   updateTicketStatus: (ticketId: string, status: MaintenanceTicket['status']) => void;
@@ -181,9 +303,12 @@ interface ERPContextValue {
   messFeedback: MessFeedbackItem[];
   wastageLogs: WastageEntry[];
   messStaff: MessStaffShift[];
-  mealOptOuts: { breakfast: number; lunch: number; snacks: number; dinner: number };
-  dayScholarBookings: { breakfast: number; lunch: number; snacks: number; dinner: number };
-  toggleStudentMealOptOut: (meal: 'breakfast' | 'lunch' | 'snacks' | 'dinner') => void;
+  mealOptOuts: Record<MealSlot, number>;
+  dayScholarBookings: Record<MealSlot, number>;
+  studentMealOptOuts: Record<string, Record<MealSlot, boolean>>;
+  mealsServedToday: number;
+  scanMessEntry: (studentId: string) => void;
+  toggleStudentMealOptOut: (meal: MealSlot, studentId?: string) => void;
   bookDayScholarMeal: (studentId: string, meal: 'breakfast' | 'lunch' | 'snacks' | 'dinner', price: number) => void;
   upgradeDayScholarPass: (studentId: string, pass: StudentRecord['messSubscription'], price: number) => void;
   issueMessStock: (itemId: string, qty: number) => void;
@@ -193,7 +318,12 @@ interface ERPContextValue {
   logWastage: (w: Omit<WastageEntry, 'id' | 'date'>) => void;
   issueExtraCoupon: (studentId: string, label: string, price: number) => void;
   topUpMessWallet: (studentId: string, amount: number) => void;
-  redeemEcoCoins: (studentId: string, rewardLabel: string, cost: number) => void;
+  redeemEcoCoins: (
+    studentId: string,
+    rewardLabel: string,
+    cost: number,
+    perkType?: EcoPerkType
+  ) => void;
 }
 
 const ERPContext = createContext<ERPContextValue | null>(null);
@@ -225,12 +355,15 @@ export const WORKSPACE_DEFAULT_TABS: Record<WorkspaceId, string> = {
 };
 
 export function ERPProvider({ children }: { children: React.ReactNode }) {
-  const [isLoggedIn, setIsLoggedIn] = useState(true);
-  const [currentRole, setCurrentRole] = useState<UserRole>('Chief Librarian');
-  const [viewMode, setViewModeState] = useState<ViewMode>('admin');
-  const [activeStudentId, setActiveStudentId] = useState<string>('STU-101');
-  const [activeWorkspace, setActiveWorkspaceState] = useState<WorkspaceId>('library');
-  const [activeTab, setActiveTab] = useState<string>('today');
+  const [persisted] = useState<PersistedERPState | null>(() => loadPersistedERPState());
+
+  const [isLoggedIn, setIsLoggedIn] = useState(persisted?.isLoggedIn ?? true);
+  const [currentRole, setCurrentRole] = useState<UserRole>(persisted?.currentRole ?? 'Chief Librarian');
+  const [viewMode, setViewModeState] = useState<ViewMode>(persisted?.viewMode ?? 'admin');
+  const [activeStudentId, setActiveStudentId] = useState<string>(persisted?.activeStudentId ?? 'STU-101');
+  const [activeWorkspace, setActiveWorkspaceState] = useState<WorkspaceId>(persisted?.activeWorkspace ?? 'library');
+  const [activeTab, setActiveTab] = useState<string>(persisted?.activeTab ?? 'today');
+  const [activeScenario, setActiveScenario] = useState<DemoScenarioId>(persisted?.activeScenario ?? 'default');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('kaaryan_erp_theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -241,46 +374,57 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Core data states
-  const [students, setStudents] = useState<StudentRecord[]>(SEED_STUDENTS);
-  const [feeLedger, setFeeLedger] = useState<FeeLedgerItem[]>(SEED_FEE_LEDGER);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(SEED_NOTIFICATIONS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(SEED_AUDIT_LOGS);
+  const [students, setStudents] = useState<StudentRecord[]>(persisted?.students ?? SEED_STUDENTS);
+  const [feeLedger, setFeeLedger] = useState<FeeLedgerItem[]>(persisted?.feeLedger ?? SEED_FEE_LEDGER);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(persisted?.notifications ?? SEED_NOTIFICATIONS);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(persisted?.auditLogs ?? SEED_AUDIT_LOGS);
 
   // Library
-  const [books, setBooks] = useState<BookTitle[]>(SEED_BOOKS);
-  const [loans, setLoans] = useState<CirculationLoan[]>(SEED_LOANS);
-  const [reservations, setReservations] = useState<BookReservation[]>(SEED_RESERVATIONS);
-  const [acquisitions, setAcquisitions] = useState<AcquisitionRequest[]>(SEED_ACQUISITIONS);
+  const [books, setBooks] = useState<BookTitle[]>(persisted?.books ?? SEED_BOOKS);
+  const [loans, setLoans] = useState<CirculationLoan[]>(persisted?.loans ?? SEED_LOANS);
+  const [reservations, setReservations] = useState<BookReservation[]>(persisted?.reservations ?? SEED_RESERVATIONS);
+  const [acquisitions, setAcquisitions] = useState<AcquisitionRequest[]>(persisted?.acquisitions ?? SEED_ACQUISITIONS);
   const [digitalResources] = useState<DigitalResource[]>(SEED_DIGITAL_RESOURCES);
-  const [studySeats, setStudySeats] = useState<StudySeat[]>(SEED_STUDY_SEATS);
+  const [studySeats, setStudySeats] = useState<StudySeat[]>(persisted?.studySeats ?? SEED_STUDY_SEATS);
 
   // Sports
   const [facilities] = useState<SportFacility[]>(SEED_FACILITIES);
-  const [bookings, setBookings] = useState<FacilityBooking[]>(SEED_BOOKINGS);
-  const [equipment, setEquipment] = useState<SportEquipment[]>(SEED_EQUIPMENT);
-  const [equipmentLoans, setEquipmentLoans] = useState<EquipmentLoan[]>(SEED_EQ_LOANS);
+  const [bookings, setBookings] = useState<FacilityBooking[]>(persisted?.bookings ?? SEED_BOOKINGS);
+  const [equipment, setEquipment] = useState<SportEquipment[]>(persisted?.equipment ?? SEED_EQUIPMENT);
+  const [equipmentLoans, setEquipmentLoans] = useState<EquipmentLoan[]>(persisted?.equipmentLoans ?? SEED_EQ_LOANS);
   const [teams] = useState<SportTeam[]>(SEED_TEAMS);
-  const [tournaments, setTournaments] = useState<TournamentEvent[]>(SEED_TOURNAMENTS);
-  const [injuries, setInjuries] = useState<InjuryRecord[]>(SEED_INJURIES);
-  const [pickupMatches, setPickupMatches] = useState<PickupMatch[]>(SEED_PICKUP_MATCHES);
+  const [tournaments, setTournaments] = useState<TournamentEvent[]>(persisted?.tournaments ?? SEED_TOURNAMENTS);
+  const [injuries, setInjuries] = useState<InjuryRecord[]>(persisted?.injuries ?? SEED_INJURIES);
+  const [pickupMatches, setPickupMatches] = useState<PickupMatch[]>(persisted?.pickupMatches ?? SEED_PICKUP_MATCHES);
 
   // Hostel
-  const [hostelRooms, setHostelRooms] = useState<HostelRoom[]>(SEED_HOSTEL_ROOMS);
-  const [gatePasses, setGatePasses] = useState<GatePassRequest[]>(SEED_GATE_PASSES);
-  const [tickets, setTickets] = useState<MaintenanceTicket[]>(SEED_TICKETS);
-  const [visitors, setVisitors] = useState<VisitorEntry[]>(SEED_VISITORS);
-  const [parcels, setParcels] = useState<ParcelItem[]>(SEED_PARCELS);
-  const [disciplineCases, setDisciplineCases] = useState<DisciplineCase[]>(SEED_DISCIPLINE);
+  const [hostelRooms, setHostelRooms] = useState<HostelRoom[]>(persisted?.hostelRooms ?? SEED_HOSTEL_ROOMS);
+  const [gatePasses, setGatePasses] = useState<GatePassRequest[]>(persisted?.gatePasses ?? SEED_GATE_PASSES);
+  const [tickets, setTickets] = useState<MaintenanceTicket[]>(persisted?.tickets ?? SEED_TICKETS);
+  const [visitors, setVisitors] = useState<VisitorEntry[]>(persisted?.visitors ?? SEED_VISITORS);
+  const [parcels, setParcels] = useState<ParcelItem[]>(persisted?.parcels ?? SEED_PARCELS);
+  const [disciplineCases, setDisciplineCases] = useState<DisciplineCase[]>(persisted?.disciplineCases ?? SEED_DISCIPLINE);
 
   // Mess
   const [messMenu] = useState<MessMenuDay[]>(SEED_MESS_MENU);
-  const [messInventory, setMessInventory] = useState<MessInventoryItem[]>(SEED_MESS_INVENTORY);
-  const [hygieneChecklist, setHygieneChecklist] = useState<HygieneChecklistItem[]>(SEED_HYGIENE);
-  const [messFeedback, setMessFeedback] = useState<MessFeedbackItem[]>(SEED_MESS_FEEDBACK);
-  const [wastageLogs, setWastageLogs] = useState<WastageEntry[]>(SEED_WASTAGE);
+  const [messInventory, setMessInventory] = useState<MessInventoryItem[]>(persisted?.messInventory ?? SEED_MESS_INVENTORY);
+  const [hygieneChecklist, setHygieneChecklist] = useState<HygieneChecklistItem[]>(persisted?.hygieneChecklist ?? SEED_HYGIENE);
+  const [messFeedback, setMessFeedback] = useState<MessFeedbackItem[]>(persisted?.messFeedback ?? SEED_MESS_FEEDBACK);
+  const [wastageLogs, setWastageLogs] = useState<WastageEntry[]>(persisted?.wastageLogs ?? SEED_WASTAGE);
   const [messStaff] = useState<MessStaffShift[]>(SEED_MESS_STAFF);
-  const [mealOptOuts, setMealOptOuts] = useState({ breakfast: 84, lunch: 118, snacks: 142, dinner: 96 });
-  const [dayScholarBookings, setDayScholarBookings] = useState({ breakfast: 48, lunch: 265, snacks: 140, dinner: 35 });
+  const [mealOptOuts, setMealOptOuts] = useState<Record<MealSlot, number>>(
+    persisted?.mealOptOuts ?? { breakfast: 84, lunch: 118, snacks: 142, dinner: 96 }
+  );
+  const [dayScholarBookings, setDayScholarBookings] = useState<Record<MealSlot, number>>(
+    persisted?.dayScholarBookings ?? { breakfast: 48, lunch: 265, snacks: 140, dinner: 35 }
+  );
+  const [studentMealOptOuts, setStudentMealOptOuts] = useState<Record<string, Record<MealSlot, boolean>>>(
+    persisted?.studentMealOptOuts ?? {}
+  );
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>(
+    persisted?.automationRules ?? SEED_AUTOMATION_RULES
+  );
+  const [mealsServedToday, setMealsServedToday] = useState<number>(persisted?.mealsServedToday ?? 1482);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -291,6 +435,91 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     }
     localStorage.setItem('kaaryan_erp_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      const payload: PersistedERPState = {
+        isLoggedIn,
+        currentRole,
+        viewMode,
+        activeStudentId,
+        activeWorkspace,
+        activeTab,
+        activeScenario,
+        students,
+        feeLedger,
+        notifications,
+        auditLogs,
+        books,
+        loans,
+        reservations,
+        acquisitions,
+        studySeats,
+        bookings,
+        equipment,
+        equipmentLoans,
+        tournaments,
+        injuries,
+        pickupMatches,
+        hostelRooms,
+        gatePasses,
+        tickets,
+        visitors,
+        parcels,
+        disciplineCases,
+        messInventory,
+        hygieneChecklist,
+        messFeedback,
+        wastageLogs,
+        mealOptOuts,
+        dayScholarBookings,
+        studentMealOptOuts,
+        automationRules,
+        mealsServedToday,
+      };
+      localStorage.setItem(ERP_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota / storage errors in restricted environments
+    }
+  }, [
+    isLoggedIn,
+    currentRole,
+    viewMode,
+    activeStudentId,
+    activeWorkspace,
+    activeTab,
+    activeScenario,
+    students,
+    feeLedger,
+    notifications,
+    auditLogs,
+    books,
+    loans,
+    reservations,
+    acquisitions,
+    studySeats,
+    bookings,
+    equipment,
+    equipmentLoans,
+    tournaments,
+    injuries,
+    pickupMatches,
+    hostelRooms,
+    gatePasses,
+    tickets,
+    visitors,
+    parcels,
+    disciplineCases,
+    messInventory,
+    hygieneChecklist,
+    messFeedback,
+    wastageLogs,
+    mealOptOuts,
+    dayScholarBookings,
+    studentMealOptOuts,
+    automationRules,
+    mealsServedToday,
+  ]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -401,6 +630,7 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
   const login = (username: string, role?: UserRole) => {
     const nextRole = role ?? 'Chief Librarian';
     setCurrentRole(nextRole);
+    setViewModeState(nextRole === 'Student Portal' ? 'student' : 'admin');
     setActiveWorkspace(ROLE_DEFAULT_WS[nextRole]);
     setIsLoggedIn(true);
     pushToast({
@@ -425,12 +655,10 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const maskValue = (val: string) => {
-    if (!privacyMode) return val;
-    if (val.startsWith('₹')) return '₹••••';
-    if (val.includes('@')) return '••••@kaaryan.edu.in';
-    return val.slice(0, 2) + '••••' + val.slice(-2);
-  };
+  const maskPII = (val: string, kind: PrivacyFieldKind = 'auto') =>
+    redactSensitiveValue(val, privacyMode, kind);
+
+  const maskValue = (val: string) => maskPII(val, 'auto');
 
   const triggerSync = () => {
     setLastSyncedAt('Syncing...');
@@ -440,13 +668,14 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     }, 350);
   };
 
-  const resetDemoData = () => {
+  const restoreSeedState = () => {
     setStudents(SEED_STUDENTS);
     setFeeLedger(SEED_FEE_LEDGER);
     setNotifications(SEED_NOTIFICATIONS);
     setAuditLogs(SEED_AUDIT_LOGS);
     setBooks(SEED_BOOKS);
     setLoans(SEED_LOANS);
+    setReservations(SEED_RESERVATIONS);
     setAcquisitions(SEED_ACQUISITIONS);
     setStudySeats(SEED_STUDY_SEATS);
     setBookings(SEED_BOOKINGS);
@@ -467,7 +696,99 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     setWastageLogs(SEED_WASTAGE);
     setMealOptOuts({ breakfast: 84, lunch: 118, snacks: 142, dinner: 96 });
     setDayScholarBookings({ breakfast: 48, lunch: 265, snacks: 140, dinner: 35 });
-    pushToast({ title: 'Demo Data Reset', description: 'All 4 modules restored to clean pitch defaults.', tone: 'info' });
+    setStudentMealOptOuts({});
+    setAutomationRules(SEED_AUTOMATION_RULES);
+    setMealsServedToday(1482);
+  };
+
+  const resetDemoData = () => {
+    try {
+      localStorage.removeItem(ERP_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    restoreSeedState();
+    setActiveScenario('default');
+    pushToast({ title: 'Demo Data Reset', description: 'All 5 workspaces restored to clean defaults & storage cleared.', tone: 'info' });
+  };
+
+  const applyDemoScenario = (scenario: DemoScenarioId) => {
+    restoreSeedState();
+    setActiveScenario(scenario);
+
+    if (scenario === 'default') {
+      pushToast({ title: 'Scenario: Default Campus Day', description: 'Loaded standard daily operations snapshot.', tone: 'info' });
+      return;
+    }
+
+    if (scenario === 'graduation') {
+      setFeeLedger([
+        ...SEED_FEE_LEDGER,
+        {
+          id: 'FEE-GRAD-1',
+          studentId: 'STU-102',
+          studentName: 'Diya Patel',
+          module: 'Sports',
+          description: 'Pending Badminton Racket String Replacement',
+          amount: 350,
+          status: 'Pending',
+          date: '2026-12-07',
+        },
+        {
+          id: 'FEE-GRAD-2',
+          studentId: 'STU-105',
+          studentName: 'Kabir Khan',
+          module: 'Hostel',
+          description: 'Room B-102 Key & Smart Lock Clearance Fee',
+          amount: 250,
+          status: 'Pending',
+          date: '2026-12-07',
+        },
+      ]);
+      setAuditLogs((prev) => [
+        {
+          id: `AUD-SCEN-${Date.now()}`,
+          actor: 'Dr. Meera Deshmukh',
+          role: 'University Dean / Admin',
+          module: 'Central',
+          action: 'GRADUATION_RUSH_LOADED',
+          detail: 'Loaded Graduation No-Dues Rush preset with multi-department clearance holds',
+          timestamp: 'Just now',
+        },
+        ...prev,
+      ]);
+      if (viewMode === 'admin') {
+        setActiveWorkspace('central', 'nodues');
+      }
+      pushToast({ title: 'Scenario: Graduation No-Dues Rush', description: 'Loaded high-volume clearance & ledger holds.', tone: 'warning' });
+      return;
+    }
+
+    // Exam Week Surge
+    setStudySeats(
+      SEED_STUDY_SEATS.map((s, idx) =>
+        s.status === 'Maintenance'
+          ? s
+          : idx === 1
+          ? { ...s, status: 'Available', occupantName: undefined, until: undefined }
+          : { ...s, status: 'Occupied', occupantName: s.occupantName || `Exam Scholar #${idx + 1}`, until: '11:30 PM' }
+      )
+    );
+    setMealOptOuts({ breakfast: 42, lunch: 55, snacks: 38, dinner: 28 });
+    setDayScholarBookings({ breakfast: 95, lunch: 340, snacks: 240, dinner: 185 });
+    setAuditLogs((prev) => [
+      {
+        id: `AUD-SCEN-${Date.now()}`,
+        actor: 'Ms. Konika Abid',
+        role: 'Chief Librarian',
+        module: 'Library',
+        action: 'EXAM_WEEK_SURGE_LOADED',
+        detail: 'Loaded Exam Week Surge preset: 24x7 Reading Hall near capacity & late-evening Mess demand',
+        timestamp: 'Just now',
+      },
+      ...prev,
+    ]);
+    pushToast({ title: 'Scenario: Exam Week Surge', description: 'High Library occupancy and late-evening Mess demand active.', tone: 'info' });
   };
 
   /* -------- SHARED ACTIONS -------- */
@@ -482,6 +803,170 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     setFeeLedger((prev) => prev.map((f) => (f.id === feeId ? { ...f, status: 'Paid', amount: 0 } : f)));
     appendAudit('Central', 'FEE_SETTLED', `Settled ₹${item.amount} (${item.module}) for ${item.studentName}`);
     pushToast({ title: 'Payment Recorded', description: `${item.studentName} — ${item.description} cleared.`, tone: 'success' });
+  };
+
+  const settleStudentFees = (
+    studentId: string,
+    feeIds: string[],
+    method: 'UPI' | 'Mess Wallet'
+  ): PaymentReceipt | null => {
+    const st = students.find((s) => s.id === studentId);
+    const targetItems = feeLedger.filter(
+      (f) => feeIds.includes(f.id) && f.studentId === studentId && f.status === 'Pending' && f.amount > 0
+    );
+    if (!st || targetItems.length === 0) return null;
+
+    const total = targetItems.reduce((sum, item) => sum + item.amount, 0);
+    if (method === 'Mess Wallet' && st.messWalletBalance < total) {
+      pushToast({
+        title: 'Insufficient Mess Wallet Balance',
+        description: `Need ₹${total}, but Mess Wallet has ₹${st.messWalletBalance}.`,
+        tone: 'warning',
+      });
+      return null;
+    }
+
+    const txnId = `TXN-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
+    if (method === 'Mess Wallet') {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === studentId ? { ...s, messWalletBalance: Math.max(0, s.messWalletBalance - total) } : s
+        )
+      );
+    }
+
+    setFeeLedger((prev) =>
+      prev.map((f) => (feeIds.includes(f.id) ? { ...f, status: 'Paid', amount: 0 } : f))
+    );
+
+    const hasRemainingLibPending = feeLedger.some(
+      (f) => f.studentId === studentId && f.module === 'Library' && f.status === 'Pending' && !feeIds.includes(f.id)
+    );
+    if (!hasRemainingLibPending) {
+      setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, libraryBlocked: false } : s)));
+      setLoans((prev) =>
+        prev.map((l) => (l.memberId === studentId && l.fineAmount > 0 ? { ...l, fineAmount: 0 } : l))
+      );
+    }
+
+    const receipt: PaymentReceipt = {
+      transactionId: txnId,
+      studentId: st.id,
+      studentName: st.name,
+      rollNo: st.rollNo,
+      method,
+      amount: total,
+      timestamp,
+      items: targetItems.map((i) => ({ module: i.module, description: i.description, amount: i.amount })),
+    };
+
+    appendAudit(
+      'Central',
+      'STUDENT_FEE_PAID',
+      `${st.name} (${st.rollNo}) paid ₹${total} via ${method} [${txnId}] across ${targetItems
+        .map((i) => i.module)
+        .join(', ')}`
+    );
+    pushToast({
+      title: `Payment Confirmed (${txnId})`,
+      description: `₹${total} settled via ${method}. Receipt ready for download.`,
+      tone: 'success',
+    });
+
+    return receipt;
+  };
+
+  const toggleAutomationRule = (ruleId: string) => {
+    setAutomationRules((prev) =>
+      prev.map((r) => {
+        if (r.id !== ruleId) return r;
+        const nextEnabled = !r.enabled;
+        appendAudit(
+          'Central',
+          nextEnabled ? 'AUTOMATION_ENABLED' : 'AUTOMATION_PAUSED',
+          `${r.title} set to ${nextEnabled ? 'Active' : 'Paused'}`
+        );
+        pushToast({
+          title: `${r.title}: ${nextEnabled ? 'Active' : 'Paused'}`,
+          tone: nextEnabled ? 'success' : 'info',
+        });
+        return { ...r, enabled: nextEnabled };
+      })
+    );
+  };
+
+  const updateAutomationRuleThreshold = (
+    ruleId: string,
+    field: 'thresholdValue' | 'secondaryValue',
+    value: number
+  ) => {
+    setAutomationRules((prev) =>
+      prev.map((r) => (r.id === ruleId ? { ...r, [field]: value } : r))
+    );
+  };
+
+  const simulateAutomationRule = (ruleId: string) => {
+    const rule = automationRules.find((r) => r.id === ruleId);
+    if (!rule) return;
+    if (!rule.enabled) {
+      pushToast({
+        title: 'Rule Currently Paused',
+        description: `Enable "${rule.title}" first to simulate its cross-module trigger.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    if (rule.key === 'leave_rebate') {
+      const days = rule.thresholdValue ?? 3;
+      const rate = rule.secondaryValue ?? 140;
+      const credit = days * rate;
+      setFeeLedger((prev) => [
+        {
+          id: `FEE-SIM-${Date.now()}`,
+          studentId: 'STU-101',
+          studentName: 'Aarav Sharma',
+          module: 'Mess',
+          description: `[SIMULATED] Auto-Rebate: ${days}-day Hostel Leave @ ₹${rate}/day`,
+          amount: -credit,
+          status: 'Rebate Applied',
+          date: new Date().toISOString().slice(0, 10),
+        },
+        ...prev,
+      ]);
+      appendAudit('Mess', '[SIMULATED] LEAVE_REBATE_SYNC', `Credited ₹${credit} Mess rebate for Aarav Sharma (${days}d @ ₹${rate}/d)`);
+      pushToast({ title: `[SIMULATED] Hostel → Mess Rebate`, description: `Credited ₹${credit} to Aarav Sharma's ledger.`, tone: 'success' });
+      return;
+    }
+
+    if (rule.key === 'injury_welfare') {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === 'STU-104' ? { ...s, messPlan: 'Recovery High-Protein' } : s
+        )
+      );
+      pushNotif({
+        title: '[SIMULATED] Sports → Hostel & Mess Welfare Sync',
+        message: `Sneha Nair exceeded ACWR ${rule.thresholdValue ?? 1.4}. Mess Recovery Diet & Hostel accessible room flagged.`,
+        sourceModule: 'Sports',
+        targetModule: 'hostel',
+        severity: 'warning',
+      });
+      appendAudit('Sports', '[SIMULATED] INJURY_WELFARE_SYNC', `Triggered ACWR>${rule.thresholdValue ?? 1.4} welfare cascade for Sneha Nair`);
+      pushToast({ title: '[SIMULATED] Welfare Sync Fired', description: 'Hostel & Mess updated for Sneha Nair.', tone: 'warning' });
+      return;
+    }
+
+    if (rule.key === 'library_rollcall') {
+      appendAudit('Hostel', '[SIMULATED] LIBRARY_ROLLCALL_SYNC', 'Verified Aarav Sharma (22CSE041) via Library 24x7 Turnstile -> Flagged "In Library"');
+      pushToast({ title: '[SIMULATED] Library → Hostel Roll-Call', description: 'Aarav Sharma auto-marked "In Library" instead of "Missing".', tone: 'info' });
+      return;
+    }
+
+    appendAudit('Central', '[SIMULATED] OVERDUE_NO_DUES_GATE', `Checked overdue items > ${rule.thresholdValue ?? 15}d grace period -> Clearance gates verified`);
+    pushToast({ title: '[SIMULATED] Overdue Gate Check', description: `Evaluated ${rule.thresholdValue ?? 15}d grace period across Library & Sports holds.`, tone: 'info' });
   };
 
   /* -------- LIBRARY ACTIONS -------- */
@@ -623,15 +1108,54 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleSeatStatus = (seatId: string, occupantName?: string) => {
+    const target = studySeats.find((s) => s.id === seatId);
+    if (!target) return;
+    if (target.status === 'Maintenance') {
+      pushToast({
+        title: 'Seat Under Maintenance',
+        description: `${target.label} is out of service and cannot be booked.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const actorName = occupantName || 'Walk-in Patron';
+    if (target.status === 'Available') {
+      const existingSeat = studySeats.find(
+        (s) =>
+          s.id !== seatId &&
+          (s.status === 'Occupied' || s.status === 'Break-Hold (20m)' || s.status === 'Reserved') &&
+          s.occupantName?.toLowerCase() === actorName.toLowerCase()
+      );
+      if (existingSeat) {
+        pushToast({
+          title: 'Double-Booking Blocked',
+          description: `${actorName} already holds ${existingSeat.label}. Release it before booking another seat.`,
+          tone: 'warning',
+        });
+        return;
+      }
+      setStudySeats((prev) =>
+        prev.map((seat) =>
+          seat.id === seatId
+            ? { ...seat, status: 'Occupied', occupantName: actorName, until: '04:00 PM' }
+            : seat
+        )
+      );
+      appendAudit('Library', 'SEAT_BOOKED', `${actorName} booked study seat ${target.label} (${target.zone})`);
+      pushToast({ title: `Seat ${target.label} Reserved`, description: `Assigned to ${actorName} until 04:00 PM`, tone: 'success' });
+      return;
+    }
+
     setStudySeats((prev) =>
-      prev.map((seat) => {
-        if (seat.id !== seatId) return seat;
-        if (seat.status === 'Available') {
-          return { ...seat, status: 'Occupied', occupantName: occupantName || 'Walk-in Patron', until: '04:00 PM' };
-        }
-        return { ...seat, status: 'Available', occupantName: undefined, until: undefined };
-      })
+      prev.map((seat) =>
+        seat.id === seatId
+          ? { ...seat, status: 'Available', occupantName: undefined, until: undefined }
+          : seat
+      )
     );
+    appendAudit('Library', 'SEAT_RELEASED', `Released study seat ${target.label}`);
+    pushToast({ title: `Seat ${target.label} Released`, tone: 'info' });
   };
 
   const toggleSeatBreakHold = (seatId: string) => {
@@ -710,6 +1234,46 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
 
   /* -------- SPORTS ACTIONS -------- */
   const bookFacilitySlot = (b: Omit<FacilityBooking, 'id' | 'status'>) => {
+    const fac = facilities.find((f) => f.id === b.facilityId);
+    if (!fac) return;
+    if (fac.status === 'Maintenance') {
+      pushToast({
+        title: 'Facility Under Maintenance',
+        description: `${fac.name} is closed for maintenance and cannot be booked.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const activeSlotBookings = bookings.filter(
+      (bk) =>
+        bk.facilityId === b.facilityId &&
+        bk.slotTime === b.slotTime &&
+        (bk.status === 'Confirmed' || bk.status === 'Checked In')
+    );
+
+    const hasDuplicate = activeSlotBookings.some(
+      (bk) => bk.bookedBy.toLowerCase() === b.bookedBy.toLowerCase()
+    );
+    if (hasDuplicate) {
+      pushToast({
+        title: 'Double-Booking Blocked',
+        description: `${b.bookedBy} already has an active booking for ${fac.name} at ${b.slotTime}.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const currentPlayers = activeSlotBookings.reduce((sum, bk) => sum + bk.playersCount, 0);
+    if (currentPlayers + b.playersCount > fac.capacity) {
+      pushToast({
+        title: 'Facility Capacity Reached',
+        description: `${fac.name} (${b.slotTime}) has only ${Math.max(0, fac.capacity - currentPlayers)} spot(s) left.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
     setBookings((prev) => [{ ...b, id: `BK-S-${Date.now()}`, status: 'Confirmed' }, ...prev]);
     appendAudit('Sports', 'SLOT_BOOKED', `${b.facilityName} (${b.slotTime}) for ${b.bookedBy}`);
     pushToast({ title: 'Facility Slot Booked', description: `${b.facilityName} · ${b.slotTime}`, tone: 'success' });
@@ -740,7 +1304,16 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
   const issueEquipment = (equipmentId: string, studentId: string, qty: number) => {
     const eq = equipment.find((e) => e.id === equipmentId);
     const st = students.find((s) => s.id === studentId);
-    if (!eq || !st || eq.availableQty < qty) {
+    if (!eq || !st) return;
+    if (!isIssuableEquipment(eq)) {
+      pushToast({
+        title: 'Fixed Facility Equipment',
+        description: `${eq.name} is fixed facility hardware and cannot be checked out.`,
+        tone: 'warning',
+      });
+      return;
+    }
+    if (eq.availableQty < qty) {
       pushToast({ title: 'Insufficient Equipment Stock', tone: 'warning' });
       return;
     }
@@ -816,8 +1389,10 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     };
     setInjuries((prev) => [newInj, ...prev]);
 
+    const welfareRuleEnabled = automationRules.find((r) => r.key === 'injury_welfare')?.enabled ?? true;
+
     // Cross-ERP Student Welfare Sync
-    if (inj.needsRecoveryDiet) {
+    if (welfareRuleEnabled && inj.needsRecoveryDiet) {
       setStudents((prev) =>
         prev.map((s) =>
           s.id === inj.studentId
@@ -826,7 +1401,7 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         )
       );
     }
-    if (inj.needsAccessibleRoom || inj.needsRecoveryDiet) {
+    if (welfareRuleEnabled && (inj.needsAccessibleRoom || inj.needsRecoveryDiet)) {
       pushNotif({
         title: `Sports Welfare Sync: ${inj.studentName}`,
         message: `${inj.injuryType} logged. ${inj.needsAccessibleRoom ? 'Hostel: Ground-floor swap recommended. ' : ''}${
@@ -837,12 +1412,34 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         severity: 'warning',
       });
     }
-    appendAudit('Sports', 'INJURY_LOGGED', `${inj.studentName} — ${inj.injuryType} (Cross-ERP sync fired)`);
+    appendAudit('Sports', 'INJURY_LOGGED', `${inj.studentName} — ${inj.injuryType} (${welfareRuleEnabled ? 'Cross-ERP sync fired' : 'Welfare rule paused'})`);
     pushToast({
-      title: 'Injury Logged & Welfare Synced',
-      description: 'Hostel Warden & Mess Kitchen automatically notified.',
+      title: welfareRuleEnabled ? 'Injury Logged & Welfare Synced' : 'Injury Logged',
+      description: welfareRuleEnabled ? 'Hostel Warden & Mess Kitchen automatically notified.' : 'Automation rule is paused.',
       tone: 'warning',
     });
+  };
+
+  const scanSportsTurnstile = (studentId: string): { allowed: boolean; message: string } => {
+    const st = students.find((s) => s.id === studentId);
+    if (!st) return { allowed: false, message: 'Unknown student ID' };
+    const activeInjury = injuries.find((i) => i.studentId === studentId && i.clearanceStatus === 'Active Rehab');
+    if (activeInjury) {
+      appendAudit('Sports', 'SPORTS_TURNSTILE_BLOCKED', `Blocked high-load entry for ${st.name} (${activeInjury.clearanceStatus})`);
+      pushToast({
+        title: `Turnstile Access Restricted — ${st.name}`,
+        description: `Active Rehab flag (${activeInjury.injuryType}). Physio clearance required.`,
+        tone: 'danger',
+      });
+      return { allowed: false, message: `Restricted: ${activeInjury.clearanceStatus}` };
+    }
+    appendAudit('Sports', 'SPORTS_TURNSTILE_SCAN', `${st.name} (${st.rollNo}) checked in via Sports QR Turnstile`);
+    pushToast({
+      title: `Turnstile Check-In Verified — ${st.name}`,
+      description: 'Medical clearance valid · RFID/QR entry logged.',
+      tone: 'success',
+    });
+    return { allowed: true, message: 'Medically Cleared · Checked In' };
   };
 
   const updateInjuryStatus = (injId: string, status: InjuryRecord['clearanceStatus']) => {
@@ -862,8 +1459,13 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     setGatePasses((prev) =>
       prev.map((g) => (g.id === passId ? { ...g, status: approve ? 'Approved' : 'Rejected' } : g))
     );
-    if (approve && pass.daysCount >= 3) {
-      const rebate = pass.daysCount * 140;
+    const rebateRule = automationRules.find((r) => r.key === 'leave_rebate');
+    const ruleEnabled = rebateRule?.enabled ?? true;
+    const minDays = rebateRule?.thresholdValue ?? 3;
+    const rate = rebateRule?.secondaryValue ?? 140;
+
+    if (approve && ruleEnabled && pass.daysCount >= minDays) {
+      const rebate = pass.daysCount * rate;
       setFeeLedger((prev) => [
         {
           id: `FEE-${Date.now()}`,
@@ -903,6 +1505,62 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
       });
     }
     appendAudit('Hostel', approve ? 'GATEPASS_APPROVED' : 'GATEPASS_REJECTED', `${pass.studentName} — ${pass.type}`);
+  };
+
+  const verifyGatePassOtp = (passId: string, otpInput: string): boolean => {
+    const pass = gatePasses.find((g) => g.id === passId);
+    if (!pass) return false;
+    const expected = pass.parentOtpCode ?? '123456';
+    if (otpInput.trim() !== expected) {
+      pushToast({
+        title: 'Invalid Parent OTP',
+        description: 'Please enter the 6-digit OTP sent to the guardian phone.',
+        tone: 'danger',
+      });
+      return false;
+    }
+    setGatePasses((prev) =>
+      prev.map((g) => (g.id === passId ? { ...g, parentVerified: true } : g))
+    );
+    appendAudit('Hostel', 'PARENT_OTP_VERIFIED', `Guardian consent OTP verified for ${pass.studentName} (${pass.id})`);
+    pushToast({
+      title: 'Parent Verified ✓',
+      description: `Parental consent confirmed for ${pass.studentName}'s ${pass.type}.`,
+      tone: 'success',
+    });
+    return true;
+  };
+
+  const scanHostelGateQr = (codeOrPassId: string): boolean => {
+    const q = codeOrPassId.trim().toLowerCase();
+    const pass = gatePasses.find(
+      (g) =>
+        g.id.toLowerCase() === q ||
+        g.outpassQr.toLowerCase() === q ||
+        g.studentId.toLowerCase() === q ||
+        g.rollNo.toLowerCase() === q
+    );
+    if (!pass) {
+      pushToast({ title: 'No Matching Gate Pass Found', description: `Scanned: ${codeOrPassId}`, tone: 'warning' });
+      return false;
+    }
+    const nextStatus: GatePassRequest['status'] =
+      pass.status === 'Approved'
+        ? 'Checked Out'
+        : pass.status === 'Checked Out' || pass.status === 'Late Return'
+        ? 'Returned'
+        : pass.status === 'Pending'
+        ? 'Checked Out'
+        : 'Returned';
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setGatePasses((prev) => prev.map((g) => (g.id === pass.id ? { ...g, status: nextStatus } : g)));
+    appendAudit('Hostel', 'GATE_QR_SCAN', `${pass.studentName} (${pass.outpassQr}) -> ${nextStatus} at ${stamp}`);
+    pushToast({
+      title: `Gate QR Scanned: ${nextStatus}`,
+      description: `${pass.studentName} (${pass.room}) · ${stamp}`,
+      tone: 'success',
+    });
+    return true;
   };
 
   const updateGatePassStatus = (passId: string, status: GatePassRequest['status']) => {
@@ -1040,21 +1698,26 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
   const applyGatePass = (pass: Omit<GatePassRequest, 'id' | 'status' | 'outpassQr'>) => {
     const id = `GP-${Date.now().toString().slice(-3)}`;
     const qr = `QR-${id}-${pass.rollNo}`;
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
     setGatePasses((prev) => [
-      { ...pass, id, status: 'Pending', outpassQr: qr },
+      { ...pass, id, status: 'Pending', outpassQr: qr, parentOtpCode: otp },
       ...prev,
     ]);
     pushNotif({
       title: `New Gate Pass Request (${pass.type})`,
-      message: `${pass.studentName} (${pass.room}) applied for ${pass.daysCount}d leave. Pending Warden approval.`,
+      message: `${pass.studentName} (${pass.room}) applied for ${pass.daysCount}d leave. ${
+        pass.parentVerified ? 'Parent verified.' : 'Parent: Awaiting OTP.'
+      }`,
       sourceModule: 'Hostel',
       targetModule: 'hostel',
       severity: 'info',
     });
     appendAudit('Hostel', 'STUDENT_GATEPASS_APPLIED', `${pass.studentName} applied for ${pass.type} (${pass.daysCount}d)`);
     pushToast({
-      title: 'Gate Pass Submitted to Warden',
-      description: `${pass.type} (${pass.daysCount}d) is now live in the Warden Approval Queue.`,
+      title: pass.parentVerified ? 'Gate Pass Submitted to Warden' : 'Gate Pass Submitted — Parent OTP Sent',
+      description: pass.parentVerified
+        ? `${pass.type} (${pass.daysCount}d) is now live in the Warden Approval Queue.`
+        : `Demo SMS OTP ${otp} generated for guardian verification.`,
       tone: 'success',
     });
   };
@@ -1102,16 +1765,66 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  /* -------- MESS ACTIONS -------- */
-  const toggleStudentMealOptOut = (meal: 'breakfast' | 'lunch' | 'snacks' | 'dinner') => {
-    setMealOptOuts((prev) => ({ ...prev, [meal]: prev[meal] + 1 }));
-    setStudents((prev) =>
-      prev.map((s) => (s.id === activeStudentId ? { ...s, ecoCoins: s.ecoCoins + 10 } : s))
-    );
+  const scanMessEntry = (studentId: string) => {
+    const st = students.find((s) => s.id === studentId);
+    if (!st) return;
+    setMealsServedToday((prev) => prev + 1);
+    appendAudit('Mess', 'MESS_ENTRY_SCAN', `Scanned Mess QR for ${st.name} (${st.residenceType}) · Meals Served incremented`);
     pushToast({
-      title: `Meal Opt-Out Recorded (${meal.toUpperCase()}) · +10 Eco-Coins!`,
-      description: 'Kitchen portion forecast reduced & Eco-Coins credited for zero waste.',
+      title: `Mess QR Verified — ${st.name}`,
+      description: `${st.messPlan} (${st.messSubscription}) · Meals Served count updated.`,
       tone: 'success',
+    });
+  };
+  const toggleStudentMealOptOut = (meal: MealSlot, studentId?: string) => {
+    const sid = studentId ?? (viewMode === 'student' ? activeStudentId : undefined);
+    if (sid) {
+      const targetStudent = students.find((s) => s.id === sid);
+      const alreadySkipped = Boolean(studentMealOptOuts[sid]?.[meal]);
+      const nextSkipped = !alreadySkipped;
+
+      setStudentMealOptOuts((prev) => ({
+        ...prev,
+        [sid]: {
+          breakfast: prev[sid]?.breakfast ?? false,
+          lunch: prev[sid]?.lunch ?? false,
+          snacks: prev[sid]?.snacks ?? false,
+          dinner: prev[sid]?.dinner ?? false,
+          [meal]: nextSkipped,
+        },
+      }));
+      setMealOptOuts((prev) => ({
+        ...prev,
+        [meal]: Math.max(0, prev[meal] + (nextSkipped ? 1 : -1)),
+      }));
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === sid ? { ...s, ecoCoins: Math.max(0, s.ecoCoins + (nextSkipped ? 10 : -10)) } : s
+        )
+      );
+      appendAudit(
+        'Mess',
+        nextSkipped ? 'MEAL_OPTOUT_RECORDED' : 'MEAL_OPTOUT_UNDONE',
+        `${targetStudent?.name ?? sid} ${nextSkipped ? 'skipped' : 'restored'} ${meal} · Kitchen forecast & BOM updated`
+      );
+      pushToast({
+        title: nextSkipped
+          ? `Meal Opt-Out Recorded (${meal.toUpperCase()}) · +10 Eco-Coins!`
+          : `Meal Opt-Out Undone (${meal.toUpperCase()})`,
+        description: nextSkipped
+          ? 'Admin portion forecast & Kitchen BOM decremented.'
+          : 'Restored plate count in Kitchen forecast & BOM.',
+        tone: nextSkipped ? 'success' : 'info',
+      });
+      return;
+    }
+
+    setMealOptOuts((prev) => ({ ...prev, [meal]: prev[meal] + 1 }));
+    appendAudit('Mess', 'MEAL_OPTOUT_SIMULATED', `Simulated ${meal} opt-out in Admin forecast`);
+    pushToast({
+      title: `Simulated Opt-Out (${meal.toUpperCase()})`,
+      description: 'Kitchen portion forecast & BOM recalculated.',
+      tone: 'info',
     });
   };
 
@@ -1261,15 +1974,78 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const redeemEcoCoins = (studentId: string, rewardLabel: string, cost: number) => {
+  const redeemEcoCoins = (
+    studentId: string,
+    rewardLabel: string,
+    cost: number,
+    perkType: EcoPerkType = 'custom'
+  ) => {
     const st = students.find((s) => s.id === studentId);
     if (!st || st.ecoCoins < cost) {
       pushToast({ title: 'Not Enough Eco-Coins', description: `Need ${cost} Eco-Coins to unlock ${rewardLabel}.`, tone: 'warning' });
       return;
     }
+
+    if (perkType === 'fine_waiver') {
+      const pendingTarget = feeLedger.find(
+        (f) =>
+          f.studentId === studentId &&
+          f.status === 'Pending' &&
+          f.amount > 0 &&
+          (f.module === 'Library' || f.module === 'Hostel')
+      );
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === studentId
+            ? {
+                ...s,
+                ecoCoins: s.ecoCoins - cost,
+                messWalletBalance: pendingTarget ? s.messWalletBalance : s.messWalletBalance + 50,
+              }
+            : s
+        )
+      );
+      if (pendingTarget) {
+        const waived = Math.min(pendingTarget.amount, 50);
+        setFeeLedger((prev) =>
+          prev.map((f) => {
+            if (f.id !== pendingTarget.id) return f;
+            const remaining = Math.max(0, f.amount - waived);
+            return {
+              ...f,
+              amount: remaining,
+              status: remaining === 0 ? 'Waived' : 'Pending',
+            };
+          })
+        );
+        appendAudit(
+          'Central',
+          'ECOCOIN_FINE_WAIVER',
+          `${st.name} redeemed ${cost} Eco-Coins for ₹${waived} ${pendingTarget.module} fine waiver`
+        );
+        pushToast({
+          title: `₹${waived} ${pendingTarget.module} Fine Waived!`,
+          description: `Deducted ${cost} Eco-Coins · Updated Central Fee Ledger.`,
+          tone: 'success',
+        });
+      } else {
+        appendAudit(
+          'Mess',
+          'ECOCOIN_WALLET_CREDIT',
+          `${st.name} redeemed ${cost} Eco-Coins for ₹50 wallet credit (no pending fines)`
+        );
+        pushToast({
+          title: '₹50 Wallet Credit Applied!',
+          description: `No pending Library/Hostel fines found — credited ₹50 to Mess Wallet (-${cost} Eco-Coins).`,
+          tone: 'success',
+        });
+      }
+      return;
+    }
+
     setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, ecoCoins: s.ecoCoins - cost } : s)));
     appendAudit('Mess', 'ECOCOIN_REDEEMED', `${st.name} redeemed ${cost} Eco-Coins for ${rewardLabel}`);
-    pushToast({ title: `Reward Unlocked: ${rewardLabel}`, description: `QR Voucher issued · -${cost} Eco-Coins`, tone: 'success' });
+    pushToast({ title: `Reward Unlocked: ${rewardLabel}`, description: `Digital QR Voucher issued · -${cost} Eco-Coins`, tone: 'success' });
   };
 
   const activeStudent = useMemo(
@@ -1314,6 +2090,7 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         privacyMode,
         togglePrivacyMode,
         maskValue,
+        maskPII,
         searchOpen,
         setSearchOpen,
         lastSyncedAt,
@@ -1322,6 +2099,8 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         pushToast,
         dismissToast,
         resetDemoData,
+        activeScenario,
+        applyDemoScenario,
         students,
         feeLedger,
         notifications,
@@ -1329,6 +2108,11 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         markNotificationRead,
         markAllNotificationsRead,
         payFeeItem,
+        settleStudentFees,
+        automationRules,
+        toggleAutomationRule,
+        updateAutomationRuleThreshold,
+        simulateAutomationRule,
         books,
         loans,
         reservations,
@@ -1363,6 +2147,7 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         logInjury,
         updateInjuryStatus,
         updateLiveScore,
+        scanSportsTurnstile,
         hostelRooms,
         gatePasses,
         tickets,
@@ -1370,6 +2155,8 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         parcels,
         disciplineCases,
         approveGatePass,
+        verifyGatePassOtp,
+        scanHostelGateQr,
         updateGatePassStatus,
         allocateAccessibleRoom,
         updateTicketStatus,
@@ -1392,6 +2179,9 @@ export function ERPProvider({ children }: { children: React.ReactNode }) {
         messStaff,
         mealOptOuts,
         dayScholarBookings,
+        studentMealOptOuts,
+        mealsServedToday,
+        scanMessEntry,
         toggleStudentMealOptOut,
         bookDayScholarMeal,
         upgradeDayScholarPass,

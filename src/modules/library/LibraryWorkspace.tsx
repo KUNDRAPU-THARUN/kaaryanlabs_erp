@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Barcode,
@@ -24,7 +24,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useERP } from '@/context/ERPContext';
 import {
   AlertStripBanner,
@@ -35,6 +35,12 @@ import {
   StatusBadge,
 } from '@/components/erp/UIComponents';
 import { BookTitle, CirculationLoan } from '@/types/erp';
+import { getSeatAvailabilityText, isSeatBookable } from '@/utils/erpHelpers';
+import { downloadBlobFile, toCsvString } from '@/utils/exportUtils';
+import { QrCodeSvg } from '@/components/erp/QrCodeSvg';
+import { QrScanSimulatorModal } from '@/components/erp/QrScanSimulatorModal';
+import { CitationModal } from '@/components/erp/CitationModal';
+import { StudyPodFloorplan } from '@/components/erp/StudyPodFloorplan';
 
 const DEPT_USAGE_DATA = [
   { dept: 'CSE', issued: 482, digital: 910 },
@@ -104,11 +110,15 @@ export function LibraryWorkspace() {
   const [newCategory, setNewCategory] = useState('Computer Science');
   const [newFormat, setNewFormat] = useState<BookTitle['format']>('Physical');
   const [barcodePreviewBook, setBarcodePreviewBook] = useState<BookTitle | null>(null);
+  const [citeBook, setCiteBook] = useState<BookTitle | null>(null);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [seatViewMode, setSeatViewMode] = useState<'floorplan' | 'list'>('floorplan');
 
   // Members & QR Card modal
   const [qrStudentId, setQrStudentId] = useState<string | null>(null);
   const [waiverLoan, setWaiverLoan] = useState<CirculationLoan | null>(null);
   const [waiverReason, setWaiverReason] = useState('Medical leave verified by Campus Clinic');
+  const spineQrRef = useRef<SVGSVGElement>(null);
 
   // Stock Audit simulation
   const [auditProgress, setAuditProgress] = useState({ scanned: 54120, verified: 54082, missing: 38 });
@@ -118,6 +128,97 @@ export function LibraryWorkspace() {
   const pendingFinesTotal = useMemo(() => loans.reduce((sum, l) => sum + l.fineAmount, 0), [loans]);
   const activeLoans = useMemo(() => loans.filter((l) => l.status !== 'Returned'), [loans]);
   const occupiedSeats = studySeats.filter((s) => s.status === 'Occupied').length;
+
+  const handleExportNaacCsv = () => {
+    const availableCopies = books.reduce((s, b) => s + b.availableCopies, 0);
+    const totalDigitalHits = digitalResources.reduce((s, d) => s + d.monthlyHits, 0);
+    const seatsFree = studySeats.filter((s) => s.status === 'Available').length;
+    const totalFootfall = FOOTFALL_HOURS.reduce((s, h) => s + h.count, 0);
+
+    const rows: (string | number)[][] = [
+      ['KPI Summary', 'Total Catalogue Titles', books.length, 'Unique titles in catalogue'],
+      ['KPI Summary', 'Total Copies', totalCopies, `${availableCopies} currently available`],
+      ['KPI Summary', 'Active Loans', activeLoans.length, 'Checked-out general & book bank loans'],
+      ['KPI Summary', 'Overdue Loans', overdueLoans.length, `Pending Fines: INR ${pendingFinesTotal}`],
+      ['KPI Summary', 'Study Seats Available', `${seatsFree} / ${studySeats.length}`, 'Quiet Hall, Group Pods & Digital'],
+      ['KPI Summary', 'Monthly Digital Hits', totalDigitalHits, 'NPTEL, DELNET, IEEE, Shodhganga, Exam Bank'],
+      ['KPI Summary', 'Daily Turnstile Footfall', totalFootfall, 'Aggregated hourly check-ins'],
+      ...DEPT_USAGE_DATA.map((d) => [
+        'Department Usage',
+        d.dept,
+        `Physical: ${d.issued} | Digital: ${d.digital}`,
+        'Academic Term 2026',
+      ]),
+      ...FOOTFALL_HOURS.map((h) => [
+        'Hourly Footfall',
+        h.hour,
+        h.count,
+        'Turnstile & Wi-Fi check-ins',
+      ]),
+    ];
+
+    const csv = toCsvString(['Section', 'Metric / Category', 'Value', 'Notes'], rows);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadBlobFile(`Kaaryan_NAAC_Criterion_4_2_Report_${stamp}.csv`, csv, 'text/csv;charset=utf-8;');
+    pushToast({
+      title: 'NAAC Criterion 4.2 Report Exported',
+      description: `Downloaded Kaaryan_NAAC_Criterion_4_2_Report_${stamp}.csv`,
+      tone: 'success',
+    });
+  };
+
+  const handleDownloadSpineSvg = () => {
+    if (!barcodePreviewBook || !spineQrRef.current) return;
+    const svgXml = new XMLSerializer().serializeToString(spineQrRef.current);
+    downloadBlobFile(
+      `${barcodePreviewBook.accessionNo}-spine-qr.svg`,
+      svgXml,
+      'image/svg+xml;charset=utf-8;'
+    );
+    pushToast({ title: 'Spine QR SVG Downloaded', description: barcodePreviewBook.accessionNo, tone: 'success' });
+  };
+
+  const handleDownloadSpinePng = () => {
+    if (!barcodePreviewBook || !spineQrRef.current) return;
+    const svgXml = new XMLSerializer().serializeToString(spineQrRef.current);
+    const svgBlob = new Blob([svgXml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 12, 12, 216, 216);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) {
+            downloadBlobFile(`${barcodePreviewBook.accessionNo}-spine-qr.png`, pngBlob, 'image/png');
+            pushToast({ title: 'Spine QR PNG Downloaded', description: barcodePreviewBook.accessionNo, tone: 'success' });
+          }
+        }, 'image/png');
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+
+  const handlePrintSpineLabel = () => {
+    if (!barcodePreviewBook) return;
+    const svgHtml = spineQrRef.current ? new XMLSerializer().serializeToString(spineQrRef.current) : '';
+    const win = window.open('', '_blank', 'width=460,height=520');
+    if (win) {
+      win.document.write(
+        `<!doctype html><html><head><title>Spine Label ${barcodePreviewBook.accessionNo}</title><style>body{font-family:system-ui,sans-serif;padding:24px;text-align:center}.card{border:2px dashed #94a3b8;border-radius:12px;padding:20px;max-width:340px;margin:0 auto}.meta{font-size:12px;color:#475569;margin:6px 0}h2{font-size:15px;margin:8px 0}code{font-family:monospace;font-size:12px}</style></head><body><div class="card"><div style="font-size:11px;font-weight:700;letter-spacing:1px">KAARYAN CENTRAL LIBRARY</div><h2>${barcodePreviewBook.title}</h2><div style="margin:12px auto">${svgHtml}</div><div class="meta"><strong>Call No:</strong> ${barcodePreviewBook.callNumber}</div><div class="meta"><strong>Shelf:</strong> ${barcodePreviewBook.shelfLocation}</div><div class="meta"><strong>Accession:</strong> <code>${barcodePreviewBook.accessionNo}</code> · <strong>RFID:</strong> <code>${barcodePreviewBook.rfidTag}</code></div></div><script>window.onload=function(){window.print();}</script></body></html>`
+      );
+      win.document.close();
+    } else {
+      window.print();
+    }
+    pushToast({ title: 'Thermal Spine Label Sent to Print', description: barcodePreviewBook.accessionNo, tone: 'success' });
+  };
 
   const filteredBooks = useMemo(() => {
     const q = catQuery.trim().toLowerCase();
@@ -418,6 +519,15 @@ export function LibraryWorkspace() {
           <SectionCard
             title="Barcode / RFID Circulation Counter"
             subtitle="Scan member ID & book accession/RFID tag for instant issue, book-bank assignment, or return"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => setScanModalOpen(true)}
+                className="btn-erp-secondary text-[11px]"
+              >
+                <QrCode className="h-3.5 w-3.5" /> Scan QR / RFID
+              </button>
+            }
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <div>
@@ -693,13 +803,22 @@ export function LibraryWorkspace() {
                       {b.courseTag && <StatusBadge tone="info">{b.courseTag}</StatusBadge>}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setBarcodePreviewBook(b)}
-                        className="btn-erp-secondary px-2.5 py-1 text-[11px]"
-                      >
-                        <Barcode className="h-3.5 w-3.5" /> Spine QR/RFID
-                      </button>
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCiteBook(b)}
+                          className="btn-erp-secondary px-2.5 py-1 text-[11px]"
+                        >
+                          Cite
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBarcodePreviewBook(b)}
+                          className="btn-erp-secondary px-2.5 py-1 text-[11px]"
+                        >
+                          <Barcode className="h-3.5 w-3.5" /> Spine QR/RFID
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -872,8 +991,39 @@ export function LibraryWorkspace() {
 
           <SectionCard
             title="Study Seat & Group Discussion Room Booking (With 20m Break-Hold & Noise Telemetry)"
-            subtitle="Click available seat to book · Occupied seats show live dB acoustic level & power plug availability"
+            subtitle="Visual floorplan & list view · Live dB acoustic level, 20m Break-Hold timer & Maintenance locks"
+            rightSlot={
+              <div className="inline-flex rounded-lg border border-edge bg-subtle p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setSeatViewMode('floorplan')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    seatViewMode === 'floorplan' ? 'bg-card text-ink-primary shadow-subtle' : 'text-ink-secondary'
+                  }`}
+                >
+                  Floorplan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSeatViewMode('list')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    seatViewMode === 'list' ? 'bg-card text-ink-primary shadow-subtle' : 'text-ink-secondary'
+                  }`}
+                >
+                  List
+                </button>
+              </div>
+            }
           >
+            {seatViewMode === 'floorplan' ? (
+              <StudyPodFloorplan
+                seats={studySeats}
+                currentActorName="Walk-in Student"
+                isStudentView={false}
+                onToggleSeat={toggleSeatStatus}
+                onToggleBreakHold={toggleSeatBreakHold}
+              />
+            ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {studySeats.map((seat) => (
                 <div
@@ -908,9 +1058,20 @@ export function LibraryWorkspace() {
                     {seat.zone} · Cap {seat.capacity} · {seat.noiseDb ?? 35} dB {seat.hasPowerOutlet ? '· Plug ✓' : ''}
                   </div>
                   <div className="mt-1.5 text-[11px] font-medium text-ink-primary">
-                    {seat.occupantName ? `${seat.occupantName} (${seat.until})` : 'Open for instant booking'}
+                    {getSeatAvailabilityText(seat)}
                   </div>
-                  {seat.status !== 'Maintenance' && (
+                  {!isSeatBookable(seat) ? (
+                    <div className="mt-2.5">
+                      <button
+                        type="button"
+                        disabled
+                        title={`${seat.label} is under maintenance and cannot be booked`}
+                        className="btn-erp-secondary w-full cursor-not-allowed py-1 text-[10px] opacity-60"
+                      >
+                        Unavailable (Maintenance)
+                      </button>
+                    </div>
+                  ) : (
                     <div className="mt-2.5 flex gap-1.5">
                       <button
                         type="button"
@@ -933,6 +1094,7 @@ export function LibraryWorkspace() {
                 </div>
               ))}
             </div>
+            )}
           </SectionCard>
         </div>
       )}
@@ -1054,7 +1216,22 @@ export function LibraryWorkspace() {
       {activeTab === 'reports' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <SectionCard title="Department-Wise Usage (Physical vs. Digital)" subtitle="Academic Term 2026">
+            <SectionCard
+              title="Department-Wise Usage (Physical vs. Digital)"
+              subtitle="Academic Term 2026"
+              rightSlot={
+                <div className="flex items-center gap-3 text-[11px] text-ink-secondary">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-[#2563eb]" />
+                    Physical
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-[#0284c7]" />
+                    Digital
+                  </span>
+                </div>
+              }
+            >
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={DEPT_USAGE_DATA}>
@@ -1062,8 +1239,9 @@ export function LibraryWorkspace() {
                     <XAxis dataKey="dept" tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} />
                     <YAxis tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} />
                     <Tooltip />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
                     <Bar dataKey="issued" name="Physical Loans" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="digital" name="E-Resource Hits" fill="#0284c7" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="digital" name="Digital (E-Resources)" fill="#0284c7" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1089,13 +1267,7 @@ export function LibraryWorkspace() {
             rightSlot={
               <button
                 type="button"
-                onClick={() =>
-                  pushToast({
-                    title: 'NAAC Criterion 4.2 Report Exported',
-                    description: 'Generated AQAR CSV & PDF bundle (Titles, E-Journals, Spend, Footfall).',
-                    tone: 'success',
-                  })
-                }
+                onClick={handleExportNaacCsv}
                 className="btn-erp-primary"
               >
                 <Download className="h-3.5 w-3.5" /> Export NAAC Compliance Pack
@@ -1122,6 +1294,17 @@ export function LibraryWorkspace() {
           </SectionCard>
         </div>
       )}
+
+      <QrScanSimulatorModal
+        open={scanModalOpen}
+        onClose={() => setScanModalOpen(false)}
+        desk="library"
+        onLibraryMatch={(stId, bkId) => {
+          setScanStudentId(stId);
+          if (bkId) setScanBookId(bkId);
+        }}
+      />
+      <CitationModal book={citeBook} onClose={() => setCiteBook(null)} />
 
       {/* ADD BOOK / ISBN MODAL */}
       <Modal
@@ -1201,25 +1384,31 @@ export function LibraryWorkspace() {
                 Kaaryan Central Library
               </div>
               <div className="mt-1 text-sm font-bold text-ink-primary">{barcodePreviewBook.title}</div>
-              <div className="mt-3 inline-flex flex-col items-center rounded-lg border border-edge bg-white px-6 py-3 text-slate-900">
-                <div className="font-mono text-lg font-bold tracking-[0.25em]">||| |||| ||| ||</div>
-                <div className="mt-1 font-mono text-xs font-semibold">{barcodePreviewBook.accessionNo}</div>
+              <div className="mt-3 inline-flex flex-col items-center gap-2 rounded-lg border border-edge bg-white px-5 py-3 text-slate-900">
+                <QrCodeSvg
+                  ref={spineQrRef}
+                  value={`${barcodePreviewBook.accessionNo}|${barcodePreviewBook.rfidTag}|${barcodePreviewBook.callNumber}`}
+                  size={104}
+                />
+                <div className="font-mono text-xs font-semibold">{barcodePreviewBook.accessionNo}</div>
               </div>
-              <div className="mt-3 text-[11px] text-ink-secondary">
-                Call No: <strong>{barcodePreviewBook.callNumber}</strong> · RFID:{' '}
-                <code>{barcodePreviewBook.rfidTag}</code>
+              <div className="mt-3 space-y-0.5 text-[11px] text-ink-secondary">
+                <div>
+                  Call No: <strong className="text-ink-primary">{barcodePreviewBook.callNumber}</strong> · RFID:{' '}
+                  <code>{barcodePreviewBook.rfidTag}</code>
+                </div>
+                <div>Shelf / Rack: {barcodePreviewBook.shelfLocation}</div>
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  pushToast({ title: 'Thermal Spine Label Sent to Printer', tone: 'success' });
-                  setBarcodePreviewBook(null);
-                }}
-                className="btn-erp-primary"
-              >
-                Print Label (ZPL / PDF)
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={handleDownloadSpineSvg} className="btn-erp-secondary text-[11px]">
+                <Download className="h-3.5 w-3.5" /> Download SVG
+              </button>
+              <button type="button" onClick={handleDownloadSpinePng} className="btn-erp-secondary text-[11px]">
+                <Download className="h-3.5 w-3.5" /> Download PNG
+              </button>
+              <button type="button" onClick={handlePrintSpineLabel} className="btn-erp-primary text-[11px]">
+                Print Label
               </button>
             </div>
           </div>
@@ -1267,7 +1456,7 @@ export function LibraryWorkspace() {
           <div className="space-y-3">
             <div className="rounded-lg bg-subtle p-3 text-xs">
               <strong>{waiverLoan.memberName}</strong> · Fine:{' '}
-              <strong>₹{waiverLoan.fineAmount}</strong> ({waiverLoan.bookTitle})
+              <strong>{maskValue(`₹${waiverLoan.fineAmount}`)}</strong> ({waiverLoan.bookTitle})
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-ink-secondary">Approval Reason</label>

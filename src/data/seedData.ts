@@ -701,7 +701,7 @@ export const SEED_EQUIPMENT: SportEquipment[] = [
   { id: 'EQ-2', code: 'SPT-BDM-SHT', name: 'Feather Shuttlecock Tubes (12s)', sport: 'Badminton', totalQty: 24, availableQty: 7, issuedQty: 17, damagedQty: 0, reorderThreshold: 10, condition: 'Good', unitCost: 1150 },
   { id: 'EQ-3', code: 'SPT-FTB-BAL', name: 'FIFA Pro Match Footballs', sport: 'Football', totalQty: 20, availableQty: 14, issuedQty: 5, damagedQty: 1, reorderThreshold: 6, condition: 'Good', unitCost: 1800 },
   { id: 'EQ-4', code: 'SPT-CRK-KIT', name: 'Complete Cricket Batting Kits', sport: 'Cricket', totalQty: 8, availableQty: 4, issuedQty: 3, damagedQty: 1, reorderThreshold: 3, condition: 'Fair', unitCost: 9500 },
-  { id: 'EQ-5', code: 'SPT-GYM-TRD', name: 'Commercial Treadmill #04', sport: 'Gym', totalQty: 12, availableQty: 11, issuedQty: 0, damagedQty: 1, reorderThreshold: 1, condition: 'Needs Repair', unitCost: 145000 },
+  { id: 'EQ-5', code: 'SPT-GYM-TRD', name: 'Commercial Treadmill #04', sport: 'Gym', totalQty: 12, availableQty: 11, issuedQty: 0, damagedQty: 1, reorderThreshold: 1, condition: 'Needs Repair', unitCost: 145000, isFixedAsset: true },
 ];
 
 export const SEED_EQ_LOANS: EquipmentLoan[] = [
@@ -938,6 +938,7 @@ export const SEED_GATE_PASSES: GatePassRequest[] = [
     daysCount: 2,
     reason: 'Staying with Local Guardian (Indiranagar)',
     parentVerified: false,
+    parentOtpCode: '482910',
     status: 'Pending',
     outpassQr: 'QR-GP-503-SNEHA',
   },

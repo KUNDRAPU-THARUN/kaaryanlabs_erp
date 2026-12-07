@@ -128,6 +128,7 @@ export function QuickSearchModal() {
           <Search className="h-4 w-4 text-ink-muted" />
           <input
             autoFocus
+            aria-label="Search campus ERP records"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search pages, students, ISBN books, facilities, hostel rooms, or stock..."
@@ -135,6 +136,7 @@ export function QuickSearchModal() {
           />
           <button
             type="button"
+            aria-label="Close quick search"
             onClick={() => setSearchOpen(false)}
             className="rounded-lg p-1 text-ink-muted hover:bg-subtle hover:text-ink-primary"
           >
@@ -193,7 +195,7 @@ export function QuickSearchModal() {
         </div>
 
         <div className="flex items-center justify-between border-t border-edge bg-subtle/40 px-4 py-2 text-[11px] text-ink-muted">
-          <span>Tip: Search across all 4 university dashboards simultaneously</span>
+          <span>Tip: Search across all 5 campus workspaces simultaneously</span>
           <span>ESC to close</span>
         </div>
       </div>

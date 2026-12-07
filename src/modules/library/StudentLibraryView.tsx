@@ -20,6 +20,9 @@ import {
   SectionCard,
   StatusBadge,
 } from '@/components/erp/UIComponents';
+import { getSeatAvailabilityText, isSeatBookable } from '@/utils/erpHelpers';
+import { CitationModal } from '@/components/erp/CitationModal';
+import { StudyPodFloorplan } from '@/components/erp/StudyPodFloorplan';
 
 export function StudentLibraryView() {
   const {
@@ -48,6 +51,7 @@ export function StudentLibraryView() {
   const [sugTitle, setSugTitle] = useState('');
   const [sugAuthor, setSugAuthor] = useState('');
   const [sugIsbn, setSugIsbn] = useState('');
+  const [seatViewMode, setSeatViewMode] = useState<'floorplan' | 'list'>('floorplan');
 
   const myLoans = useMemo(
     () => loans.filter((l) => l.memberId === activeStudent.id && l.status !== 'Returned'),
@@ -140,7 +144,7 @@ export function StudentLibraryView() {
             <AlertStripBanner
               tone="danger"
               badgeText="BORROWING BLOCKED"
-              title={`You have ₹${totalFine} in unpaid library overdue fines. Settle online to unlock new book issues.`}
+              title={`You have ${maskValue(`₹${totalFine}`)} in unpaid library overdue fines. Settle online to unlock new book issues.`}
               ctaLabel="Pay Fine Now"
               onCtaClick={() => setActiveTab('fines')}
             />
@@ -190,7 +194,7 @@ export function StudentLibraryView() {
                     .filter((b) => b.courseTag)
                     .slice(0, 3)
                     .map((b) => (
-                      <div key={b.id} className="flex items-center justify-between rounded-xl border border-edge p-3 text-xs">
+                      <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge p-3 text-xs">
                         <div>
                           <div className="flex items-center gap-2">
                             <StatusBadge tone="info">{b.courseTag}</StatusBadge>
@@ -198,9 +202,18 @@ export function StudentLibraryView() {
                           </div>
                           <div className="mt-0.5 text-[11px] text-ink-secondary">{b.shelfLocation}</div>
                         </div>
-                        <StatusBadge tone={b.availableCopies > 0 ? 'success' : 'warning'}>
-                          {b.availableCopies > 0 ? `${b.availableCopies} on shelf` : 'Checked out'}
-                        </StatusBadge>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge tone={b.availableCopies > 0 ? 'success' : 'warning'}>
+                            {b.availableCopies > 0 ? `${b.availableCopies} on shelf` : 'Checked out'}
+                          </StatusBadge>
+                          <button
+                            type="button"
+                            onClick={() => setCiteBook(b)}
+                            className="btn-erp-secondary px-2 py-1 text-[10px]"
+                          >
+                            Cite
+                          </button>
+                        </div>
                       </div>
                     ))}
                 </div>
@@ -340,8 +353,39 @@ export function StudentLibraryView() {
       {activeTab === 'seats' && (
         <SectionCard
           title="Book Study Seat + 20-Min Lunch Break-Hold & Acoustic Map"
-          subtitle="Reserve quiet seats with power outlets, or lock your seat on a 20m Break-Hold while grabbing coffee"
+          subtitle="Visual floorplan & list view · Reserve quiet seats or lock a 20m Break-Hold"
+          rightSlot={
+            <div className="inline-flex rounded-lg border border-edge bg-subtle p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setSeatViewMode('floorplan')}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  seatViewMode === 'floorplan' ? 'bg-card text-ink-primary shadow-subtle' : 'text-ink-secondary'
+                }`}
+              >
+                Floorplan
+              </button>
+              <button
+                type="button"
+                onClick={() => setSeatViewMode('list')}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  seatViewMode === 'list' ? 'bg-card text-ink-primary shadow-subtle' : 'text-ink-secondary'
+                }`}
+              >
+                List
+              </button>
+            </div>
+          }
         >
+          {seatViewMode === 'floorplan' ? (
+            <StudyPodFloorplan
+              seats={studySeats}
+              currentActorName={activeStudent.name}
+              isStudentView
+              onToggleSeat={toggleSeatStatus}
+              onToggleBreakHold={toggleSeatBreakHold}
+            />
+          ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {studySeats.map((seat) => (
               <div
@@ -364,6 +408,8 @@ export function StudentLibraryView() {
                         ? 'success'
                         : seat.status === 'Break-Hold (20m)'
                         ? 'warning'
+                        : seat.status === 'Maintenance'
+                        ? 'danger'
                         : 'info'
                     }
                   >
@@ -374,31 +420,54 @@ export function StudentLibraryView() {
                   {seat.zone} · {seat.noiseDb ?? 35} dB {seat.hasPowerOutlet ? '· Plug ✓' : ''}
                 </div>
                 <div className="mt-1.5 text-[11px] font-medium">
-                  {seat.occupantName ? `${seat.occupantName}` : 'Open for instant reserve'}
+                  {getSeatAvailabilityText(seat)}
                 </div>
-                {seat.status !== 'Maintenance' && (
+                {!isSeatBookable(seat) ? (
+                  <div className="mt-2.5">
+                    <button
+                      type="button"
+                      disabled
+                      title={`${seat.label} is under maintenance and cannot be reserved`}
+                      className="btn-erp-secondary w-full cursor-not-allowed py-1 text-[10px] opacity-60"
+                    >
+                      Unavailable (Maintenance)
+                    </button>
+                  </div>
+                ) : (
                   <div className="mt-2.5 flex gap-1.5">
                     <button
                       type="button"
+                      disabled={seat.status !== 'Available' && seat.occupantName !== activeStudent.name}
+                      title={
+                        seat.status !== 'Available' && seat.occupantName !== activeStudent.name
+                          ? `Currently held by ${seat.occupantName ?? 'another patron'}`
+                          : undefined
+                      }
                       onClick={() => toggleSeatStatus(seat.id, activeStudent.name)}
-                      className="btn-erp-secondary flex-1 py-1 text-[10px]"
+                      className="btn-erp-secondary flex-1 py-1 text-[10px] disabled:cursor-not-allowed"
                     >
-                      {seat.status === 'Available' ? 'Reserve Seat' : 'Check Out'}
+                      {seat.status === 'Available'
+                        ? 'Reserve Seat'
+                        : seat.occupantName === activeStudent.name
+                        ? 'Check Out'
+                        : 'Occupied'}
                     </button>
-                    {(seat.status === 'Occupied' || seat.status === 'Break-Hold (20m)') && (
-                      <button
-                        type="button"
-                        onClick={() => toggleSeatBreakHold(seat.id)}
-                        className="btn-erp-primary py-1 px-2 text-[10px]"
-                      >
-                        {seat.status === 'Break-Hold (20m)' ? 'Return' : 'Break-Hold'}
-                      </button>
-                    )}
+                    {(seat.status === 'Occupied' || seat.status === 'Break-Hold (20m)') &&
+                      seat.occupantName === activeStudent.name && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSeatBreakHold(seat.id)}
+                          className="btn-erp-primary py-1 px-2 text-[10px]"
+                        >
+                          {seat.status === 'Break-Hold (20m)' ? 'Return' : 'Break-Hold'}
+                        </button>
+                      )}
                   </div>
                 )}
               </div>
             ))}
           </div>
+          )}
         </SectionCard>
       )}
 
@@ -449,37 +518,7 @@ export function StudentLibraryView() {
         </SectionCard>
       )}
 
-      <Modal open={!!citeBook} onClose={() => setCiteBook(null)} title="Smart Academic Citation Generator">
-        {citeBook && (
-          <div className="space-y-3 text-xs">
-            <div className="rounded-xl border border-edge bg-subtle/50 p-3">
-              <div className="mb-1 text-[10px] font-bold uppercase text-accent-primary">APA 7th Edition</div>
-              <div className="font-mono text-[11px] text-ink-primary">
-                {citeBook.author}. ({citeBook.edition}). <em>{citeBook.title}</em>. {citeBook.publisher}. ISBN {citeBook.isbn}.
-              </div>
-            </div>
-            <div className="rounded-xl border border-edge bg-subtle/50 p-3">
-              <div className="mb-1 text-[10px] font-bold uppercase text-accent-primary">IEEE Format</div>
-              <div className="font-mono text-[11px] text-ink-primary">
-                {citeBook.author}, <em>{citeBook.title}</em>, {citeBook.edition}. {citeBook.publisher}, 2026.
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(`${citeBook.author}. ${citeBook.title}. ${citeBook.publisher}.`);
-                  pushToast({ title: 'Citation Copied to Clipboard', description: 'Ready for your thesis / assignment!', tone: 'success' });
-                  setCiteBook(null);
-                }}
-                className="btn-erp-primary"
-              >
-                Copy Citation & Close
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <CitationModal book={citeBook} onClose={() => setCiteBook(null)} />
 
       <Modal open={suggestOpen} onClose={() => setSuggestOpen(false)} title="Suggest a Book for Library Purchase">
         <form

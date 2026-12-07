@@ -26,7 +26,9 @@ import {
   SectionCard,
   StatusBadge,
 } from '@/components/erp/UIComponents';
-import { DisciplineCase, HostelRoom, MaintenanceTicket } from '@/types/erp';
+import { DisciplineCase, GatePassRequest, HostelRoom, MaintenanceTicket } from '@/types/erp';
+import { getHostelResidents } from '@/utils/erpHelpers';
+import { QrScanSimulatorModal } from '@/components/erp/QrScanSimulatorModal';
 
 const OCCUPANCY_TREND = [
   { month: 'Aug', occupied: 96, leave: 4 },
@@ -59,7 +61,9 @@ export function HostelWorkspace() {
     students,
     injuries,
     maskValue,
+    maskPII,
     approveGatePass,
+    verifyGatePassOtp,
     updateGatePassStatus,
     allocateAccessibleRoom,
     updateTicketStatus,
@@ -75,6 +79,9 @@ export function HostelWorkspace() {
   const [blockFilter, setBlockFilter] = useState<'All' | HostelRoom['block']>('All');
   const [selectedRoom, setSelectedRoom] = useState<HostelRoom | null>(null);
   const [qrPass, setQrPass] = useState<string | null>(null);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [otpVerifyPass, setOtpVerifyPass] = useState<GatePassRequest | null>(null);
+  const [otpInput, setOtpInput] = useState('');
 
   // Night roll-call state matching reference ERP segmented attendance UX
   const [rollStatus, setRollStatus] = useState<Record<string, RollStatus>>({
@@ -174,7 +181,7 @@ export function HostelWorkspace() {
             <AlertStripBanner
               tone="warning"
               badgeText="SPORTS → HOSTEL ACCESSIBLE ROOM REQUEST"
-              title={`${activeSportsRehab.studentName} logged ${activeSportsRehab.injuryType}. Recommend temporary Ground-Floor accessible room (A-102 Vacant).`}
+              title={`${activeSportsRehab.studentName} logged ${maskPII(activeSportsRehab.injuryType, 'medical')}. Recommend temporary Ground-Floor accessible room (A-102 Vacant).`}
               ctaLabel="Allocate A-102 (1-Click)"
               onCtaClick={() => allocateAccessibleRoom(activeSportsRehab.studentId, 'RM-A102')}
             />
@@ -216,7 +223,19 @@ export function HostelWorkspace() {
                         </div>
                       </div>
                       {gp.status === 'Pending' && (
-                        <div className="flex gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {!gp.parentVerified && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOtpVerifyPass(gp);
+                                setOtpInput(gp.parentOtpCode ?? '482910');
+                              }}
+                              className="btn-erp-secondary px-2.5 py-1 text-[11px]"
+                            >
+                              Verify Parent OTP
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => approveGatePass(gp.id, false)}
@@ -414,10 +433,11 @@ export function HostelWorkspace() {
         <div className="space-y-5">
           <SectionCard
             title="Night Roll-Call Register (Biometric + QR + 24×7 Library Sync)"
-            subtitle="Students verified inside the Library Reading Room after curfew are automatically flagged 'In Library'"
+            subtitle="Hosteller residents only (Day Scholars excluded) · Students in Library Reading Room after curfew are flagged 'In Library'"
+            rightSlot={<StatusBadge tone="info">{getHostelResidents(students).length} Hostellers</StatusBadge>}
           >
             <div className="space-y-2">
-              {students.map((st, idx) => {
+              {getHostelResidents(students).map((st, idx) => {
                 const current = rollStatus[st.id] ?? 'Present';
                 return (
                   <div key={st.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge px-3.5 py-2.5">
@@ -471,7 +491,14 @@ export function HostelWorkspace() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Outpass QR & Gate Security Movement Log">
+          <SectionCard
+            title="Outpass QR & Gate Security Movement Log"
+            rightSlot={
+              <button type="button" onClick={() => setScanModalOpen(true)} className="btn-erp-primary text-[11px]">
+                <QrCode className="h-3.5 w-3.5" /> Scan QR / RFID
+              </button>
+            }
+          >
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
@@ -639,11 +666,11 @@ export function HostelWorkspace() {
 
             <div className="space-y-2">
               {visitors.map((v) => (
-                <div key={v.id} className="flex items-center justify-between rounded-xl border border-edge p-3">
-                  <div>
+                <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge p-3">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-ink-primary">{v.visitorName}</div>
                     <div className="text-[11px] text-ink-secondary">
-                      {v.idProof} · Visiting {v.hostRoom} ({v.purpose}) · In {v.timeIn}
+                      {maskPII(v.idProof, 'aadhaar')} · {maskPII(v.phone, 'phone')} · Visiting {v.hostRoom} ({v.purpose}) · In {v.timeIn}
                     </div>
                   </div>
                   {v.status === 'Inside Campus' ? (
@@ -736,7 +763,7 @@ export function HostelWorkspace() {
                       <span className="text-xs font-semibold text-ink-primary">{c.studentName} ({c.room})</span>
                       <StatusBadge tone={c.severity === 'Minor Warning' ? 'warning' : 'danger'}>{c.severity}</StatusBadge>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-ink-secondary">{c.incident} · {c.date}</div>
+                    <div className="mt-0.5 text-[11px] text-ink-secondary">{maskPII(c.incident, 'discipline')} · {c.date}</div>
                   </div>
                   {c.fineAmount > 0 && (
                     <StatusBadge tone="danger">Fine Synced: {maskValue(`₹${c.fineAmount}`)}</StatusBadge>
@@ -896,6 +923,50 @@ export function HostelWorkspace() {
       </Modal>
 
       {/* DISCIPLINE MODAL */}
+      <QrScanSimulatorModal open={scanModalOpen} onClose={() => setScanModalOpen(false)} desk="hostel" />
+
+      <Modal
+        open={!!otpVerifyPass}
+        onClose={() => setOtpVerifyPass(null)}
+        title="Verify Parent / Guardian OTP"
+        subtitle={otpVerifyPass ? `${otpVerifyPass.studentName} (${otpVerifyPass.type} · ${otpVerifyPass.daysCount}d)` : ''}
+      >
+        {otpVerifyPass && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (verifyGatePassOtp(otpVerifyPass.id, otpInput)) {
+                setOtpVerifyPass(null);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div className="rounded-xl border border-accent-border bg-accent-tint p-3">
+              <div className="text-[11px] font-semibold text-accent-primary">Simulated Guardian SMS OTP Preview</div>
+              <div className="mt-1 text-ink-primary">
+                Demo OTP for {otpVerifyPass.studentName}: <strong className="font-mono">{otpVerifyPass.parentOtpCode ?? '482910'}</strong>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="warden-parent-otp" className="mb-1 block font-medium text-ink-secondary">
+                6-Digit Guardian OTP
+              </label>
+              <input
+                id="warden-parent-otp"
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value)}
+                maxLength={6}
+                className="field-control h-9 w-full px-3 font-mono tracking-widest"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOtpVerifyPass(null)} className="btn-erp-secondary">Cancel</button>
+              <button type="submit" className="btn-erp-primary">Verify Parent OTP</button>
+            </div>
+          </form>
+        )}
+      </Modal>
       <Modal open={discOpen} onClose={() => setDiscOpen(false)} title="Log Hostel Discipline Case">
         <form
           onSubmit={(e) => {
@@ -914,8 +985,8 @@ export function HostelWorkspace() {
           }}
           className="space-y-3"
         >
-          <select value={discStudentId} onChange={(e) => setDiscStudentId(e.target.value)} className="field-control h-9 w-full px-2.5">
-            {students.map((s) => (
+          <select aria-label="Select resident for discipline case" value={discStudentId} onChange={(e) => setDiscStudentId(e.target.value)} className="field-control h-9 w-full px-2.5">
+            {getHostelResidents(students).map((s) => (
               <option key={s.id} value={s.id}>{s.name} ({s.hostelRoom})</option>
             ))}
           </select>

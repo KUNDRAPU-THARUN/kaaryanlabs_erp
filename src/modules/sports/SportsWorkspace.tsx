@@ -27,6 +27,13 @@ import {
   StatusBadge,
 } from '@/components/erp/UIComponents';
 import { FacilityBooking, InjuryRecord } from '@/types/erp';
+import {
+  canIssueTournamentCertificates,
+  getFacilityAvailabilityText,
+  isFacilityBookable,
+  isIssuableEquipment,
+} from '@/utils/erpHelpers';
+import { QrScanSimulatorModal } from '@/components/erp/QrScanSimulatorModal';
 
 const BMI_PROGRESS = [
   { month: 'Aug', avgBmi: 23.8, vo2: 41 },
@@ -58,6 +65,7 @@ export function SportsWorkspace() {
     pickupMatches,
     students,
     maskValue,
+    maskPII,
     bookFacilitySlot,
     issueEquipment,
     returnEquipment,
@@ -67,13 +75,17 @@ export function SportsWorkspace() {
     pushToast,
   } = useERP();
 
+  const issuableEquipment = useMemo(() => equipment.filter(isIssuableEquipment), [equipment]);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
-  const [slotFacilityId, setSlotFacilityId] = useState(facilities[2]?.id ?? 'FAC-BDM');
+  const [slotFacilityId, setSlotFacilityId] = useState(
+    () => facilities.find(isFacilityBookable)?.id ?? 'FAC-BDM'
+  );
   const [slotTime, setSlotTime] = useState('07:00 PM – 08:00 PM');
   const [slotUser, setSlotUser] = useState('Aarav Sharma (22CSE041)');
   const [slotTier, setSlotTier] = useState<FacilityBooking['priorityTier']>('Open Rec');
 
-  const [gearEqId, setGearEqId] = useState(equipment[0]?.id ?? '');
+  const [gearEqId, setGearEqId] = useState(() => issuableEquipment[0]?.id ?? '');
   const [gearStudentId, setGearStudentId] = useState(students[0]?.id ?? '');
   const [gearQty, setGearQty] = useState(1);
 
@@ -300,9 +312,14 @@ export function SportsWorkspace() {
           title="Campus Venues, Capacity & Maintenance Blocks"
           subtitle="Courts, Grounds, Indoor Gym, Swimming Pool & Priority Booking Rules"
           rightSlot={
-            <button type="button" onClick={() => setBookingOpen(true)} className="btn-erp-primary">
-              <Plus className="h-3.5 w-3.5" /> New Facility Booking
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setScanModalOpen(true)} className="btn-erp-secondary">
+                <QrCode className="h-3.5 w-3.5" /> Scan QR / RFID
+              </button>
+              <button type="button" onClick={() => setBookingOpen(true)} className="btn-erp-primary">
+                <Plus className="h-3.5 w-3.5" /> New Facility Booking
+              </button>
+            </div>
           }
         >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -339,11 +356,36 @@ export function SportsWorkspace() {
                     <div className="h-full rounded-full bg-accent-primary" style={{ width: `${pct}%` }} />
                   </div>
                   <div className="mt-3 text-[11px] text-ink-secondary">{fac.rules}</div>
-                  {fac.nextMaintenance && (
-                    <div className="mt-2 text-[10px] font-medium text-status-warning-text">
-                      <Wrench className="mr-1 inline h-3 w-3" /> {fac.nextMaintenance}
-                    </div>
-                  )}
+                  <div className="mt-2 text-[10px] font-medium text-ink-secondary">
+                    {fac.status === 'Maintenance' ? (
+                      <span className="text-status-danger-text">
+                        <Wrench className="mr-1 inline h-3 w-3" /> {getFacilityAvailabilityText(fac)}
+                      </span>
+                    ) : fac.nextMaintenance ? (
+                      <span className="text-status-warning-text">
+                        <Wrench className="mr-1 inline h-3 w-3" /> {fac.nextMaintenance}
+                      </span>
+                    ) : (
+                      <span>{getFacilityAvailabilityText(fac)}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!isFacilityBookable(fac)}
+                    title={
+                      isFacilityBookable(fac)
+                        ? `Book a slot at ${fac.name}`
+                        : getFacilityAvailabilityText(fac)
+                    }
+                    onClick={() => {
+                      if (!isFacilityBookable(fac)) return;
+                      setSlotFacilityId(fac.id);
+                      setBookingOpen(true);
+                    }}
+                    className="btn-erp-secondary mt-3 w-full py-1.5 text-[11px] disabled:cursor-not-allowed"
+                  >
+                    {isFacilityBookable(fac) ? 'Book Venue Slot' : 'Booking Disabled (Maintenance)'}
+                  </button>
                 </div>
               );
             })}
@@ -369,7 +411,15 @@ export function SportsWorkspace() {
       {/* TAB 3: EQUIPMENT & MEMBERSHIPS */}
       {activeTab === 'equipment' && (
         <div className="space-y-5">
-          <SectionCard title="Quick Equipment Issue Desk" subtitle="Scan Student QR & Gear Code">
+          <SectionCard
+            title="Quick Equipment Issue Desk"
+            subtitle="Scan Student QR & Gear Code"
+            rightSlot={
+              <button type="button" onClick={() => setScanModalOpen(true)} className="btn-erp-secondary text-[11px]">
+                <QrCode className="h-3.5 w-3.5" /> Scan QR / RFID
+              </button>
+            }
+          >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <select
                 value={gearStudentId}
@@ -383,11 +433,12 @@ export function SportsWorkspace() {
                 ))}
               </select>
               <select
+                aria-label="Select sports equipment to issue"
                 value={gearEqId}
                 onChange={(e) => setGearEqId(e.target.value)}
                 className="field-control h-9 px-2.5"
               >
-                {equipment.map((eq) => (
+                {issuableEquipment.map((eq) => (
                   <option key={eq.id} value={eq.id}>
                     {eq.name} ({eq.availableQty} avail)
                   </option>
@@ -519,19 +570,33 @@ export function SportsWorkspace() {
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      pushToast({
-                        title: 'Verifiable QR Certificates Generated',
-                        description: `Issued digital certificates for ${trn.title}.`,
-                        tone: 'success',
-                      })
-                    }
-                    className="btn-erp-secondary text-[11px]"
-                  >
-                    <Award className="h-3.5 w-3.5" /> Issue QR Certificates
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      disabled={!canIssueTournamentCertificates(trn)}
+                      title={
+                        canIssueTournamentCertificates(trn)
+                          ? 'Issue verifiable QR certificates'
+                          : 'Certificates unlock after tournament completion'
+                      }
+                      onClick={() => {
+                        if (!canIssueTournamentCertificates(trn)) return;
+                        pushToast({
+                          title: 'Verifiable QR Certificates Generated',
+                          description: `Issued digital certificates for ${trn.title}.`,
+                          tone: 'success',
+                        });
+                      }}
+                      className="btn-erp-secondary text-[11px] disabled:cursor-not-allowed"
+                    >
+                      <Award className="h-3.5 w-3.5" /> Issue QR Certificates
+                    </button>
+                    {!canIssueTournamentCertificates(trn) && (
+                      <span className="text-[10px] text-ink-muted">
+                        Certificates unlock after completion
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -564,7 +629,7 @@ export function SportsWorkspace() {
                       {inj.needsRecoveryDiet && <StatusBadge tone="info">Mess High-Protein Synced</StatusBadge>}
                     </div>
                     <div className="mt-1 text-[11px] text-ink-secondary">
-                      {inj.sport} · {inj.injuryType} ({inj.severity}) · Physio: {inj.physioNextSlot}
+                      {inj.sport} · {maskPII(inj.injuryType, 'medical')} ({inj.severity}) · Physio: {inj.physioNextSlot}
                     </div>
                   </div>
                   {inj.clearanceStatus === 'Active Rehab' && (
@@ -686,13 +751,16 @@ export function SportsWorkspace() {
       )}
 
       {/* BOOK FACILITY MODAL */}
+      <QrScanSimulatorModal open={scanModalOpen} onClose={() => setScanModalOpen(false)} desk="sports" />
       <Modal open={bookingOpen} onClose={() => setBookingOpen(false)} title="Book Sports Facility Slot">
         <form onSubmit={handleBookSlot} className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-medium text-ink-secondary">Facility</label>
-            <select value={slotFacilityId} onChange={(e) => setSlotFacilityId(e.target.value)} className="field-control h-9 w-full px-2.5">
-              {facilities.filter((f) => f.status !== 'Maintenance').map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
+            <select aria-label="Select sports facility" value={slotFacilityId} onChange={(e) => setSlotFacilityId(e.target.value)} className="field-control h-9 w-full px-2.5">
+              {facilities.map((f) => (
+                <option key={f.id} value={f.id} disabled={!isFacilityBookable(f)}>
+                  {f.name}{!isFacilityBookable(f) ? ' (Maintenance — Unavailable)' : ''}
+                </option>
               ))}
             </select>
           </div>

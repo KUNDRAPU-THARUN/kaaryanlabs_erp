@@ -47,6 +47,7 @@ export function StudentHostelView() {
     maskValue,
     applyGatePass,
     cancelGatePass,
+    verifyGatePassOtp,
     createTicket,
     registerVisitor,
     requestRoomSwap,
@@ -67,6 +68,8 @@ export function StudentHostelView() {
   const [parentOtpSent, setParentOtpSent] = useState(false);
   const [parentVerified, setParentVerified] = useState(true);
   const [viewQrPass, setViewQrPass] = useState<GatePassRequest | null>(null);
+  const [otpPass, setOtpPass] = useState<GatePassRequest | null>(null);
+  const [otpInput, setOtpInput] = useState('');
 
   const [tktCat, setTktCat] = useState<MaintenanceTicket['category']>('Electrical');
   const [tktTitle, setTktTitle] = useState('');
@@ -515,7 +518,7 @@ export function StudentHostelView() {
                 <div className="flex items-center gap-2">
                   {eligibleMessRebate > 0 && (
                     <StatusBadge tone="success">
-                      Auto-Mess Rebate: ₹{eligibleMessRebate} on approval
+                      Auto-Mess Rebate: {maskValue(`₹${eligibleMessRebate}`)} on approval
                     </StatusBadge>
                   )}
                   <button type="submit" className="btn-erp-primary h-9 px-4">
@@ -546,7 +549,19 @@ export function StudentHostelView() {
                       {gp.destination ? ` · ${gp.destination}` : ''} · {gp.reason}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!gp.parentVerified && gp.status === 'Pending' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpPass(gp);
+                          setOtpInput(gp.parentOtpCode ?? '482910');
+                        }}
+                        className="btn-erp-primary px-2.5 py-1 text-[11px]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" /> Verify Parent OTP
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setViewQrPass(gp)}
@@ -754,6 +769,52 @@ export function StudentHostelView() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* PARENT OTP VERIFICATION MODAL */}
+      <Modal
+        open={!!otpPass}
+        onClose={() => setOtpPass(null)}
+        title="Verify Parent / Guardian OTP"
+        subtitle={otpPass ? `Outpass ${otpPass.id} · Guardian: ${activeStudent.guardianName} (${maskValue(activeStudent.guardianPhone)})` : ''}
+      >
+        {otpPass && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (verifyGatePassOtp(otpPass.id, otpInput)) {
+                setOtpPass(null);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div className="rounded-xl border border-accent-border bg-accent-tint p-3">
+              <div className="text-[11px] font-semibold text-accent-primary">Simulated Guardian SMS Preview</div>
+              <div className="mt-1 text-ink-primary">
+                "Kaaryan Hostel Gate: Your ward {otpPass.studentName} requested {otpPass.type} ({otpPass.daysCount}d). Demo OTP:{' '}
+                <strong className="font-mono">{otpPass.parentOtpCode ?? '482910'}</strong>"
+              </div>
+            </div>
+            <div>
+              <label htmlFor="student-parent-otp" className="mb-1 block font-medium text-ink-secondary">
+                Enter 6-Digit Guardian OTP
+              </label>
+              <input
+                id="student-parent-otp"
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value)}
+                maxLength={6}
+                placeholder="6-digit OTP"
+                className="field-control h-9 w-full px-3 font-mono tracking-widest"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOtpPass(null)} className="btn-erp-secondary">Cancel</button>
+              <button type="submit" className="btn-erp-primary">Confirm Parent Consent</button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

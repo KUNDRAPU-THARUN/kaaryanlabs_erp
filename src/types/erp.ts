@@ -181,6 +181,7 @@ export interface SportEquipment {
   reorderThreshold: number;
   condition: 'Good' | 'Fair' | 'Needs Repair';
   unitCost: number;
+  isFixedAsset?: boolean;
 }
 
 export interface EquipmentLoan {
@@ -264,6 +265,7 @@ export interface GatePassRequest {
   daysCount: number;
   reason: string;
   parentVerified: boolean;
+  parentOtpCode?: string;
   status: 'Pending' | 'Approved' | 'Checked Out' | 'Returned' | 'Late Return' | 'Rejected';
   outpassQr: string;
 }
@@ -415,4 +417,27 @@ export interface AuditLogEntry {
   action: string;
   detail: string;
   timestamp: string;
+}
+
+export interface AutomationRule {
+  id: string;
+  key: 'leave_rebate' | 'injury_welfare' | 'library_rollcall' | 'overdue_gate';
+  title: string;
+  description: string;
+  enabled: boolean;
+  thresholdLabel?: string;
+  thresholdValue?: number;
+  secondaryLabel?: string;
+  secondaryValue?: number;
+}
+
+export interface PaymentReceipt {
+  transactionId: string;
+  studentId: string;
+  studentName: string;
+  rollNo: string;
+  method: 'UPI' | 'Mess Wallet';
+  amount: number;
+  timestamp: string;
+  items: { module: string; description: string; amount: number }[];
 }

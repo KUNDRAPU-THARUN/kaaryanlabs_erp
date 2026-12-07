@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -20,6 +20,7 @@ import {
 import { useERP } from '@/context/ERPContext';
 import { UserRole, WorkspaceId } from '@/types/erp';
 import { getTabsForView } from './workspaceTabs';
+import { useDismissable } from '@/utils/useDismissable';
 
 const WORKSPACES: { id: WorkspaceId; label: string; short: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'library', label: 'Library Workspace', short: 'Library', icon: BookOpen },
@@ -59,12 +60,19 @@ export function TopHeader() {
     markAllNotificationsRead,
     setSearchOpen,
     resetDemoData,
+    activeScenario,
+    applyDemoScenario,
   } = useERP();
 
   const [wsOpen, setWsOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+
+  const wsMenuRef = useRef<HTMLDivElement>(null);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
+  const notifMenuRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const currentWs = WORKSPACES.find((w) => w.id === activeWorkspace) ?? WORKSPACES[0];
   const WsIcon = currentWs.icon;
@@ -78,16 +86,24 @@ export function TopHeader() {
     setProfileOpen(false);
   };
 
+  useDismissable(wsOpen, () => setWsOpen(false), wsMenuRef);
+  useDismissable(themeOpen, () => setThemeOpen(false), themeMenuRef);
+  useDismissable(notifOpen, () => setNotifOpen(false), notifMenuRef);
+  useDismissable(profileOpen, () => setProfileOpen(false), profileMenuRef);
+
   return (
     <>
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#1E293B] bg-[#0F172A] px-3 text-[#F8FAFC] dark:border-[#444444] dark:bg-[#1C1C1C] dark:text-[#E0E0E0] sm:px-5 xl:grid xl:h-[68px] xl:grid-cols-[1fr_auto_1fr] xl:px-6">
         {/* LEFT: Brand Icon + Workspace Title + Switcher */}
-        <div className="relative flex items-center gap-2.5">
+        <div ref={wsMenuRef} className="relative flex items-center gap-2.5">
           <button
             type="button"
+            aria-label={`Switch ERP workspace (current: ${currentWs.label})`}
+            aria-expanded={wsOpen}
             onClick={() => {
+              const next = !wsOpen;
               closeAllMenus();
-              setWsOpen((v) => !v);
+              setWsOpen(next);
             }}
             className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 transition hover:bg-white/10"
             title="Switch ERP Workspace"
@@ -152,6 +168,8 @@ export function TopHeader() {
               <button
                 key={tab.id}
                 type="button"
+                aria-label={tab.label}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 title={tab.label}
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-all ${
@@ -172,6 +190,7 @@ export function TopHeader() {
           {/* Quick Search shortcut */}
           <button
             type="button"
+            aria-label="Quick Search (Ctrl+K)"
             onClick={() => setSearchOpen(true)}
             className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white md:inline-flex"
             title="Quick Search (Ctrl+K)"
@@ -186,6 +205,8 @@ export function TopHeader() {
           {/* Privacy Shield Toggle */}
           <button
             type="button"
+            aria-label={privacyMode ? 'Disable privacy mask' : 'Enable privacy mask'}
+            aria-pressed={privacyMode}
             onClick={togglePrivacyMode}
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition ${
               privacyMode
@@ -201,6 +222,7 @@ export function TopHeader() {
           {/* Sync Button */}
           <button
             type="button"
+            aria-label={`Sync ERP records (${lastSyncedAt})`}
             onClick={triggerSync}
             className="hidden h-8 w-8 items-center justify-center rounded-full border border-slate-700 bg-slate-800/60 text-slate-300 transition hover:bg-slate-800 hover:text-white sm:inline-flex"
             title={lastSyncedAt}
@@ -209,9 +231,11 @@ export function TopHeader() {
           </button>
 
           {/* Theme Switcher */}
-          <div className="relative">
+          <div ref={themeMenuRef} className="relative">
             <button
               type="button"
+              aria-label={`Theme mode (current: ${theme})`}
+              aria-expanded={themeOpen}
               onClick={() => {
                 const next = !themeOpen;
                 closeAllMenus();
@@ -255,9 +279,11 @@ export function TopHeader() {
           </div>
 
           {/* Notifications Bell */}
-          <div className="relative">
+          <div ref={notifMenuRef} className="relative">
             <button
               type="button"
+              aria-label={`Notifications (${unreadCount} unread)`}
+              aria-expanded={notifOpen}
               onClick={() => {
                 const next = !notifOpen;
                 closeAllMenus();
@@ -274,7 +300,7 @@ export function TopHeader() {
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 top-10 z-50 w-80 sm:w-96 rounded-xl border border-edge bg-card p-3 text-ink-primary shadow-elevated">
+              <div className="absolute -right-11 top-10 z-50 w-[min(22rem,calc(100vw-24px))] rounded-xl border border-edge bg-card p-3 text-ink-primary shadow-elevated sm:right-0 sm:w-96">
                 <div className="mb-2 flex items-center justify-between border-b border-edge pb-2">
                   <span className="text-xs font-semibold">Unified ERP Notifications</span>
                   <button
@@ -315,15 +341,17 @@ export function TopHeader() {
           </div>
 
           {/* User Profile & Role Switcher Pill */}
-          <div className="relative">
+          <div ref={profileMenuRef} className="relative">
             <button
               type="button"
+              aria-label={`Profile and role switcher (${loginUser.name} · ${loginUser.role})`}
+              aria-expanded={profileOpen}
               onClick={() => {
                 const next = !profileOpen;
                 closeAllMenus();
                 setProfileOpen(next);
               }}
-              className="flex shrink-0 items-center gap-2.5 rounded-full border border-slate-700 bg-slate-800/70 p-1 pr-3 transition hover:bg-slate-800"
+              className="flex shrink-0 items-center gap-2.5 rounded-full border border-slate-700 bg-slate-800/70 p-1 pr-2.5 transition hover:bg-slate-800 md:pr-3"
             >
               <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-[11px] font-bold text-white">
                 {loginUser.initials}
@@ -371,6 +399,35 @@ export function TopHeader() {
                     </button>
                   ))}
                 </div>
+                <div className="border-t border-edge py-1.5">
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Demo Scenarios
+                  </div>
+                  {(
+                    [
+                      { id: 'default' as const, label: 'Default Campus Day' },
+                      { id: 'graduation' as const, label: 'Graduation No-Dues Rush' },
+                      { id: 'exam' as const, label: 'Exam Week Surge' },
+                    ]
+                  ).map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => {
+                        applyDemoScenario(sc.id);
+                        setProfileOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
+                        activeScenario === sc.id
+                          ? 'bg-accent-tint font-semibold text-accent-primary'
+                          : 'hover:bg-subtle'
+                      }`}
+                    >
+                      <span>{sc.label}</span>
+                      {activeScenario === sc.id && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  ))}
+                </div>
                 <div className="border-t border-edge pt-1.5">
                   <button
                     type="button"
@@ -402,7 +459,7 @@ export function TopHeader() {
       {/* MOBILE / TABLET (<1280px): Fixed Bottom Floating Pill Nav (.u-navfab) */}
       <nav
         aria-label="Mobile workspace navigation"
-        className="u-navfab fixed bottom-3 left-1/2 z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full border border-edge bg-card p-1 shadow-elevated xl:hidden"
+        className="u-navfab no-scrollbar fixed bottom-3 left-1/2 z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full border border-edge bg-card p-1 shadow-elevated xl:hidden"
       >
         {navTabs.map((tab) => {
           const Icon = tab.icon;
@@ -411,6 +468,9 @@ export function TopHeader() {
             <button
               key={tab.id}
               type="button"
+              aria-label={tab.label}
+              aria-current={active ? 'page' : undefined}
+              title={tab.label}
               onClick={() => setActiveTab(tab.id)}
               className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-all ${
                 active

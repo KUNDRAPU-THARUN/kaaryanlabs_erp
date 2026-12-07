@@ -59,39 +59,40 @@ function ERPContent() {
     <div className="min-h-screen bg-canvas text-ink-primary">
       <TopHeader />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-4 px-4 pb-28 pt-5 sm:px-6 lg:px-8 xl:pb-16">
+      <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-4 px-4 pb-36 pt-5 sm:px-6 lg:px-8 xl:pb-16">
         {/* Unified Workspace Switcher + Admin / Student Role Toggle */}
-        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
           <SubTabStrip
             tabs={workspaceSwitcherTabs}
             activeTab={activeWorkspace}
             onChange={(id) => setActiveWorkspace(id as WorkspaceId)}
+            ariaLabel="Campus workspaces"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-edge bg-card p-1 shadow-subtle">
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="grid w-full grid-cols-2 rounded-xl border border-edge bg-card p-1 shadow-subtle sm:inline-flex sm:w-auto">
               <button
                 type="button"
                 onClick={() => setViewMode('admin')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                   viewMode === 'admin'
                     ? 'bg-accent-primary text-white shadow-subtle'
                     : 'text-ink-secondary hover:bg-subtle hover:text-ink-primary'
                 }`}
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                 <span>Admin / Staff View</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('student')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                   viewMode === 'student'
                     ? 'bg-accent-primary text-white shadow-subtle'
                     : 'text-ink-secondary hover:bg-subtle hover:text-ink-primary'
                 }`}
               >
-                <GraduationCap className="h-3.5 w-3.5" />
+                <GraduationCap className="h-3.5 w-3.5 shrink-0" />
                 <span>Student View</span>
               </button>
             </div>
@@ -101,7 +102,7 @@ function ERPContent() {
                 aria-label="Select student persona"
                 value={activeStudentId}
                 onChange={(e) => setActiveStudentId(e.target.value)}
-                className="field-control h-9 px-2.5 py-1 font-medium shadow-subtle"
+                className="field-control h-9 w-full min-w-0 max-w-full px-2.5 py-1 font-medium shadow-subtle sm:w-auto"
               >
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>

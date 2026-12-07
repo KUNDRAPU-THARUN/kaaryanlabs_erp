@@ -1,5 +1,6 @@
-import React from 'react';
-import { LucideIcon, X } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { ChevronRight, LucideIcon, X } from 'lucide-react';
+import { useDismissable } from '@/utils/useDismissable';
 
 export type BadgeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
@@ -94,7 +95,7 @@ export function HeroBanner({
   title: string;
   subtitle: string;
   liveLabel: string;
-  liveTitle: string;
+  liveTitle: React.ReactNode;
   ctaLabel: string;
   onCtaClick: () => void;
 }) {
@@ -166,41 +167,80 @@ export function SubTabStrip({
   tabs,
   activeTab,
   onChange,
+  ariaLabel = 'Workspace switcher',
 }: {
   tabs: SubTabOption[];
   activeTab: string;
   onChange: (id: string) => void;
+  ariaLabel?: string;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [hasRightOverflow, setHasRightOverflow] = useState(false);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const updateOverflow = () => {
+      setHasRightOverflow(el.scrollWidth - el.clientWidth - el.scrollLeft > 6);
+    };
+    updateOverflow();
+
+    el.addEventListener('scroll', updateOverflow, { passive: true });
+    window.addEventListener('resize', updateOverflow);
+    return () => {
+      el.removeEventListener('scroll', updateOverflow);
+      window.removeEventListener('resize', updateOverflow);
+    };
+  }, [tabs]);
+
   return (
-    <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-xl border border-edge bg-card p-1.5 shadow-subtle sm:flex-wrap sm:overflow-visible">
-      {tabs.map((tab) => {
-        const Icon = tab.icon;
-        const active = tab.id === activeTab;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => onChange(tab.id)}
-            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
-              active
-                ? 'bg-accent-primary text-white shadow-subtle'
-                : 'text-ink-secondary hover:bg-subtle hover:text-ink-primary'
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            <span>{tab.label}</span>
-            {tab.badge !== undefined && (
-              <span
-                className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums ${
-                  active ? 'bg-white/20 text-white' : 'bg-subtle text-ink-secondary'
-                }`}
-              >
-                {tab.badge}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div className="relative min-w-0 max-w-full">
+      <div
+        ref={scrollRef}
+        role="tablist"
+        aria-label={ariaLabel}
+        className="no-scrollbar flex w-full max-w-full items-center gap-1.5 overflow-x-auto scroll-smooth rounded-xl border border-edge bg-card p-1.5 pr-8 shadow-subtle sm:w-auto sm:flex-wrap sm:overflow-visible sm:pr-1.5"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = tab.id === activeTab;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(tab.id)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                active
+                  ? 'bg-accent-primary text-white shadow-subtle'
+                  : 'text-ink-secondary hover:bg-subtle hover:text-ink-primary'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-subtle text-ink-secondary'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {hasRightOverflow && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1 right-1 top-1 flex items-center rounded-r-xl bg-gradient-to-l from-card via-card/90 to-transparent pl-4 pr-1 sm:hidden"
+        >
+          <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+        </div>
+      )}
     </div>
   );
 }
@@ -247,18 +287,31 @@ export function Modal({
   children: React.ReactNode;
   maxWidth?: string;
 }) {
+  const titleId = useId();
+  useDismissable(open, onClose);
+
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-      <div className={`w-full ${maxWidth} rounded-2xl border border-edge bg-card p-5 shadow-elevated`}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl border border-edge bg-card p-5 shadow-elevated`}
+      >
         <div className="mb-4 flex items-start justify-between gap-3 border-b border-edge pb-3">
           <div>
-            <h3 className="text-base font-semibold text-ink-primary">{title}</h3>
+            <h3 id={titleId} className="text-base font-semibold text-ink-primary">{title}</h3>
             {subtitle && <p className="mt-0.5 text-xs text-ink-secondary">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close modal"
             className="rounded-lg p-1.5 text-ink-secondary hover:bg-subtle hover:text-ink-primary"
           >
             <X className="h-4 w-4" />

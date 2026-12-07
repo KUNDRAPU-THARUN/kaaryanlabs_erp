@@ -17,6 +17,7 @@ import {
   StatusBadge,
 } from '@/components/erp/UIComponents';
 import { FacilityBooking } from '@/types/erp';
+import { isFacilityBookable, isIssuableEquipment } from '@/utils/erpHelpers';
 
 export function StudentSportsView() {
   const {
@@ -34,12 +35,14 @@ export function StudentSportsView() {
     joinPickupMatch,
     createPickupMatch,
     issueEquipment,
+    maskPII,
     pushToast,
   } = useERP();
 
-  const [facId, setFacId] = useState(facilities[2]?.id ?? 'FAC-BDM');
+  const issuableEquipment = useMemo(() => equipment.filter(isIssuableEquipment), [equipment]);
+  const [facId, setFacId] = useState(() => facilities.find(isFacilityBookable)?.id ?? 'FAC-BDM');
   const [slot, setSlot] = useState('07:00 PM – 08:00 PM');
-  const [eqId, setEqId] = useState(equipment[0]?.id ?? 'EQ-1');
+  const [eqId, setEqId] = useState(() => issuableEquipment[0]?.id ?? 'EQ-1');
   const [joinedChallenge, setJoinedChallenge] = useState(false);
   const [matchSport, setMatchSport] = useState('Badminton Doubles');
   const [matchLevel, setMatchLevel] = useState<'Beginner' | 'Intermediate' | 'Varsity'>('Intermediate');
@@ -180,9 +183,11 @@ export function StudentSportsView() {
         <div className="space-y-5">
           <SectionCard title="Book a Sports Court / Swimming Lane" subtitle="Instant slot reservation synced with Facility Calendar">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <select value={facId} onChange={(e) => setFacId(e.target.value)} className="field-control h-9 px-2.5">
-                {facilities.filter((f) => f.status !== 'Maintenance').map((f) => (
-                  <option key={f.id} value={f.id}>{f.name} ({f.currentOccupancy}/{f.capacity} live)</option>
+              <select aria-label="Select sports court or lane" value={facId} onChange={(e) => setFacId(e.target.value)} className="field-control h-9 px-2.5">
+                {facilities.map((f) => (
+                  <option key={f.id} value={f.id} disabled={!isFacilityBookable(f)}>
+                    {f.name} ({!isFacilityBookable(f) ? 'Maintenance — Unavailable' : `${f.currentOccupancy}/${f.capacity} live`})
+                  </option>
                 ))}
               </select>
               <select value={slot} onChange={(e) => setSlot(e.target.value)} className="field-control h-9 px-2.5">
@@ -280,8 +285,8 @@ export function StudentSportsView() {
 
           <SectionCard title="Reserve Sports Equipment" subtitle="Pick up from Gear Counter with Student QR">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <select value={eqId} onChange={(e) => setEqId(e.target.value)} className="field-control h-9 px-2.5">
-                {equipment.filter((e) => e.availableQty > 0).map((e) => (
+              <select aria-label="Select sports equipment to reserve" value={eqId} onChange={(e) => setEqId(e.target.value)} className="field-control h-9 px-2.5">
+                {issuableEquipment.filter((e) => e.availableQty > 0).map((e) => (
                   <option key={e.id} value={e.id}>{e.name} ({e.availableQty} avail)</option>
                 ))}
               </select>
@@ -352,7 +357,7 @@ export function StudentSportsView() {
               ) : (
                 myInjuries.map((inj) => (
                   <div key={inj.id} className="mt-2 rounded-lg bg-status-warning-bg p-2.5">
-                    <div className="font-semibold">{inj.injuryType} ({inj.clearanceStatus})</div>
+                    <div className="font-semibold">{maskPII(inj.injuryType, 'medical')} ({inj.clearanceStatus})</div>
                     <div className="text-[11px]">Next Physio: {inj.physioNextSlot}</div>
                   </div>
                 ))

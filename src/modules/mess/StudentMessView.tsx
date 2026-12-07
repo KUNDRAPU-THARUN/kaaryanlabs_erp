@@ -13,9 +13,11 @@ import {
   AlertStripBanner,
   HeroBanner,
   KpiCard,
+  Modal,
   SectionCard,
   StatusBadge,
 } from '@/components/erp/UIComponents';
+import { EcoPerkType } from '@/context/ERPContext';
 import { MessFeedbackItem } from '@/types/erp';
 
 export function StudentMessView() {
@@ -27,7 +29,10 @@ export function StudentMessView() {
     feeLedger,
     mealOptOuts,
     dayScholarBookings,
+    studentMealOptOuts,
     maskValue,
+    maskPII,
+    privacyMode,
     toggleStudentMealOptOut,
     bookDayScholarMeal,
     upgradeDayScholarPass,
@@ -40,12 +45,13 @@ export function StudentMessView() {
 
   const isDayScholar = activeStudent.residenceType === 'Day Scholar';
 
-  const [skippedToday, setSkippedToday] = useState<{ breakfast: boolean; lunch: boolean; snacks: boolean; dinner: boolean }>({
+  const skippedToday = studentMealOptOuts[activeStudent.id] ?? {
     breakfast: false,
     lunch: false,
     snacks: false,
     dinner: false,
-  });
+  };
+  const [ecoModalOpen, setEcoModalOpen] = useState(false);
   const [bookedTokens, setBookedTokens] = useState<{ breakfast: boolean; lunch: boolean; snacks: boolean; dinner: boolean }>({
     breakfast: false,
     lunch: activeStudent.messSubscription.includes('Lunch'),
@@ -144,11 +150,15 @@ export function StudentMessView() {
             <AlertStripBanner
               tone="warning"
               badgeText="PERSONAL ALLERGY GUARDIAN"
-              title={`Medical Flag Active (${activeStudent.medicalNotes}): ${
-                activeStudent.medicalNotes.toLowerCase().includes('peanut')
-                  ? 'Confirm peanut-free preparation & check nut-oil allergen tags at Counter 2!'
-                  : "Today's Lunch/Dinner includes Dairy items (Raita / Paneer). Check lactose-free tags at Counter 2!"
-              }`}
+              title={
+                privacyMode
+                  ? `Medical Flag Active (${maskPII(activeStudent.medicalNotes, 'medical')}): Check allergen-free tags at Counter 2.`
+                  : `Medical Flag Active (${activeStudent.medicalNotes}): ${
+                      activeStudent.medicalNotes.toLowerCase().includes('peanut')
+                        ? 'Confirm peanut-free preparation & check nut-oil allergen tags at Counter 2!'
+                        : "Today's Lunch/Dinner includes Dairy items (Raita / Paneer). Check lactose-free tags at Counter 2!"
+                    }`
+              }
               ctaLabel="View Menu Allergens"
               onCtaClick={() => setActiveTab('menu')}
             />
@@ -209,16 +219,12 @@ export function StudentMessView() {
                         <div className="text-[10px] text-ink-secondary">{m.time}</div>
                         <button
                           type="button"
-                          disabled={skippedToday[m.key]}
-                          onClick={() => {
-                            setSkippedToday((p) => ({ ...p, [m.key]: true }));
-                            toggleStudentMealOptOut(m.key);
-                          }}
+                          onClick={() => toggleStudentMealOptOut(m.key, activeStudent.id)}
                           className={`mt-2.5 w-full py-1.5 text-[11px] ${
                             skippedToday[m.key] ? 'btn-erp-secondary text-status-success-text' : 'btn-erp-primary'
                           }`}
                         >
-                          {skippedToday[m.key] ? 'Skipped ✓' : 'Skip Meal'}
+                          {skippedToday[m.key] ? 'Skipped ✓ (Undo)' : 'Skip Meal'}
                         </button>
                       </div>
                     ))}
@@ -245,28 +251,41 @@ export function StudentMessView() {
                 </div>
               </SectionCard>
 
-              <SectionCard title="Zero-Waste Eco-Coins & Rewards" subtitle={`Your Balance: ${activeStudent.ecoCoins} Eco-Coins`}>
+              <SectionCard
+                title="Zero-Waste Eco-Coins & Rewards"
+                subtitle={`Your Balance: ${activeStudent.ecoCoins} Eco-Coins`}
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={() => setEcoModalOpen(true)}
+                    className="btn-erp-primary px-2.5 py-1 text-[11px]"
+                  >
+                    Redeem
+                  </button>
+                }
+              >
                 <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between rounded-lg border border-edge p-2.5">
-                    <span>Free Campus Café Coffee (100 Coins)</span>
-                    <button
-                      type="button"
-                      onClick={() => redeemEcoCoins(activeStudent.id, 'Free Campus Café Coffee', 100)}
-                      className="btn-erp-secondary px-2.5 py-1 text-[10px]"
-                    >
-                      Redeem
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg border border-edge p-2.5">
-                    <span>Priority Library Group Pod (60 Coins)</span>
-                    <button
-                      type="button"
-                      onClick={() => redeemEcoCoins(activeStudent.id, 'Priority Library Group Pod', 60)}
-                      className="btn-erp-secondary px-2.5 py-1 text-[10px]"
-                    >
-                      Redeem
-                    </button>
-                  </div>
+                  {(
+                    [
+                      { label: 'Guest Meal Token', cost: 50, perk: 'guest_meal' as EcoPerkType },
+                      { label: '₹50 Library / Hostel Fine Waiver', cost: 80, perk: 'fine_waiver' as EcoPerkType },
+                      { label: 'Priority Sports Guest Pass', cost: 60, perk: 'sports_pass' as EcoPerkType },
+                    ]
+                  ).map((item) => (
+                    <div key={item.label} className="flex items-center justify-between gap-2 rounded-lg border border-edge p-2.5">
+                      <span>
+                        {item.label} ({item.cost} Coins)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={activeStudent.ecoCoins < item.cost}
+                        onClick={() => redeemEcoCoins(activeStudent.id, item.label, item.cost, item.perk)}
+                        className="btn-erp-secondary shrink-0 px-2.5 py-1 text-[10px] disabled:cursor-not-allowed"
+                      >
+                        Redeem
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </SectionCard>
 
@@ -483,6 +502,59 @@ export function StudentMessView() {
           )}
         </SectionCard>
       )}
+
+      <Modal
+        open={ecoModalOpen}
+        onClose={() => setEcoModalOpen(false)}
+        title="Redeem Zero-Waste Eco-Coins"
+        subtitle={`Available Balance: ${activeStudent.ecoCoins} Eco-Coins · Logged to Immutable Audit Trail`}
+      >
+        <div className="space-y-2.5 text-xs">
+          {(
+            [
+              {
+                label: 'Guest Meal Token',
+                desc: '1-day express lunch or dinner token for a campus guest',
+                cost: 50,
+                perk: 'guest_meal' as EcoPerkType,
+              },
+              {
+                label: '₹50 Library / Hostel Fine Waiver',
+                desc: 'Deducts ₹50 from your oldest pending fine (or credits ₹50 to Mess Wallet)',
+                cost: 80,
+                perk: 'fine_waiver' as EcoPerkType,
+              },
+              {
+                label: 'Priority Sports Guest Pass',
+                desc: '1-hour prime-time guest entry for Badminton Court or Swimming Pool',
+                cost: 60,
+                perk: 'sports_pass' as EcoPerkType,
+              },
+            ]
+          ).map((perk) => {
+            const affordable = activeStudent.ecoCoins >= perk.cost;
+            return (
+              <div key={perk.label} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-ink-primary">{perk.label}</div>
+                  <div className="mt-0.5 text-[11px] text-ink-secondary">{perk.desc}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!affordable}
+                  onClick={() => {
+                    redeemEcoCoins(activeStudent.id, perk.label, perk.cost, perk.perk);
+                    setEcoModalOpen(false);
+                  }}
+                  className="btn-erp-primary shrink-0 px-3 py-1.5 text-[11px] disabled:cursor-not-allowed"
+                >
+                  {affordable ? `Redeem (${perk.cost} Coins)` : `Need ${perk.cost - activeStudent.ecoCoins} more`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </Modal>
     </div>
   );
 }

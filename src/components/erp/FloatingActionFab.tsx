@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   BookPlus,
   CalendarPlus,
@@ -12,10 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { useERP } from '@/context/ERPContext';
+import { useDismissable } from '@/utils/useDismissable';
 
 export function FloatingActionFab() {
   const { activeWorkspace, setActiveTab, setSearchOpen, viewMode } = useERP();
   const [open, setOpen] = useState(false);
+  const fabRef = useRef<HTMLDivElement>(null);
+
+  useDismissable(open, () => setOpen(false), fabRef);
 
   const actionsByWs =
     viewMode === 'student'
@@ -72,7 +76,7 @@ export function FloatingActionFab() {
         }[activeWorkspace];
 
   return (
-    <div className="fixed bottom-[72px] right-4 z-40 xl:bottom-6 xl:right-6">
+    <div ref={fabRef} className="fixed bottom-[72px] right-4 z-40 xl:bottom-6 xl:right-6">
       {open && (
         <div className="mb-3 w-56 rounded-2xl border border-edge bg-card p-1.5 shadow-elevated">
           <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
@@ -117,6 +121,7 @@ export function FloatingActionFab() {
         onClick={() => setOpen((v) => !v)}
         className="flex h-12 w-12 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-elevated transition-transform hover:scale-105 hover:bg-[#1D4ED8] active:scale-95"
         aria-label="Quick actions"
+        aria-expanded={open}
       >
         {open ? <X className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
       </button>
